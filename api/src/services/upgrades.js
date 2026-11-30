@@ -26,7 +26,7 @@ async function allSwitches() {
     chain.rpcCall('mersennet_validatorSet', []).catch(() => null),
   ]);
   if (!p) return null;
-  const all = { ...chain.BUILTIN_SWITCHES, ...(p.switches || {}) };
+  const all = { ...(p.switches || {}), ...chain.BUILTIN_SWITCHES }; // network schedule wins
   const vp = vset && vset.params;
   if (vp) for (const k of VSET_KEYS) if (typeof vp[k] === 'number' && vp[k] > 0) all[k] = vp[k];
   return { height: Number(p.height) || 0, all };
@@ -52,6 +52,7 @@ const META = {
   feeFloorHeight: ['Gas-price floor and fee split', 'The base fee never falls below 1 gwei (it still rises with usage). Of the base fee each block collects, 50% goes to the protocol treasury, 25% to the block proposer and 25% is burned. A transaction priced under the floor is refused; a block declaring a lower base fee is invalid.'],
   restartGraceHeight: ['Restart grace for validators', 'One bad epoch (a restart, an upgrade, a short outage) no longer jails a validator: it is jailed only when a second bad epoch follows the first.'],
   delegatorShareHeight: ['Delegators earn their full share', "Delegators earn D / (S + D) of their validator's block reward before commission (S self-stake, D delegations); before this block the split paid them D / (S + 2D). Delegators underpaid since 27 Oct are made whole from the treasury."],
+  precompileRollbackHeight: ['Contract calls into the order-book and staking precompiles', 'A consensus fix for how the order-book and staking precompiles handle calls made from contracts (release 0b3596d).'],
   timestampOrderHeight: ['Block timestamps never go back', "A block stamped earlier than its parent is invalid, and a leader's failover clock counts from the newer of the head and its parent, so one late clock cannot stall the next leaders."],
 };
 const labelOf = (k) => (META[k] ? META[k][0] : k);

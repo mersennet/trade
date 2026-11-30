@@ -738,6 +738,8 @@ async function observedBlockTime() {
 // Heights compiled into the node for chain 131071 rather than reported by
 // mersennet_orders_getProtocol's `switches`: without them the schedule (explorer
 // /upgrades, staking panel, alert reminders) showed nothing before these blocks.
+// They are the network's schedule, so they win over the height the API's own
+// node reports for the same key.
 const BUILTIN_SWITCHES = Number(process.env.CHAIN_ID || 131071) === 131071 ? {
   mrsnRepairHeight: 2324700,
   rejoinWindowHeight: 2554100,
@@ -777,7 +779,7 @@ async function upcomingSwitches() {
     markPriceHeight: 'Bounded mark price, circuit breaker; liquidations within 5% of the mark',
     precompileRollbackHeight: 'Contract calls into the order-book and staking precompiles (release 0b3596d)',
   };
-  const all = { ...BUILTIN_SWITCHES, ...(p.switches || {}) };
+  const all = { ...(p.switches || {}), ...BUILTIN_SWITCHES };
   const vp = vset && vset.params;
   if (vp) for (const k of ['benchHeight', 'jailEscalationHeight', 'rewardsToOperatorHeight', 'maxValidatorsHeight', 'restartGraceHeight', 'delegatorShareHeight']) if (typeof vp[k] === 'number' && vp[k] > 0) all[k] = vp[k];
   const now = Date.now();
