@@ -77,6 +77,10 @@ services:
       REPORT_SECRET: ${REPORT_SECRET:?REPORT_SECRET must be set in .env}
       # Exclude the deterministic bot wallets from leaderboard/points.
       BOT_ADDRESSES: ${BOT_ADDRESSES:-}
+      # push: trades from the WebSocket push and fill reports (approximate
+      # blocks). blocks: trades read from the blocks, undone on a branch switch
+      # (indexer/blocks.js; the first start re-reads the last 600 blocks).
+      TRADE_SOURCE: ${TRADE_SOURCE:-push}
     depends_on:
       postgres:
         condition: service_healthy

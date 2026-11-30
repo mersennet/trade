@@ -60,6 +60,15 @@ const BOT_ADDRESSES = [...new Set(
 // it over the internal network (the port is not published externally).
 const REPORT_HOST = process.env.REPORT_HOST || '127.0.0.1';
 
+// Where trades come from. `push` (default): the WebSocket trade push and the
+// report endpoint, stamped with the cursor (an approximate block) and NOW().
+// `blocks`: read from the blocks themselves (blocks.js), with each block's
+// number and timestamp, undone when the node switches branch; the WebSocket is
+// not used and the report endpoint accepts and ignores reports.
+const TRADE_SOURCE = (process.env.TRADE_SOURCE || 'push').trim().toLowerCase();
+if (!['push', 'blocks'].includes(TRADE_SOURCE)) { console.error(`[indexer] TRADE_SOURCE must be push or blocks, not "${TRADE_SOURCE}"`); process.exit(1); }
+const FROM_BLOCKS = TRADE_SOURCE === 'blocks';
+
 const pool = new Pool({ connectionString: DB_URL, max: 10, idleTimeoutMillis: 30000 });
 let rpcId = 1;
 
@@ -68,12 +77,25 @@ async function rpc(method, params = []) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }),
+    // Block mode waits on every answer: a hung request must not stall it.
+    ...(FROM_BLOCKS ? { signal: AbortSignal.timeout(15_000) } : {}),
   });
   if (!res.ok) throw new Error(`RPC HTTP ${res.status}: ${res.statusText}`);
   const json = await res.json();
   if (json.error) throw new Error(json.error.message || JSON.stringify(json.error));
   return json.result;
 }
+
+const { createBlockIngestor, repairCandles } = require('./blocks');
+const blockIngestor = createBlockIngestor({
+  pool, rpc,
+  batch: Number(process.env.BLOCK_BATCH || 50),
+  concurrency: Number(process.env.BLOCK_CONCURRENCY || 5),
+  searchDepth: Number(process.env.REORG_SEARCH_DEPTH || 1024),
+  bootstrapDepth: Number(process.env.SWITCHOVER_DEPTH || 600),
+  edgeWindow: Number(process.env.SWITCHOVER_EDGE || 30),
+  onRewind: (_fork, fromTs) => repairCandles(pool, fromTs),
+});
 
 async function getLastIndexedBlock() {
   const r = await pool.query('SELECT last_block FROM indexer_state WHERE id = 1');
@@ -1129,7 +1151,46 @@ function startBlockPolling() {
   blockPollTimer = setInterval(pollBlockNumber, BLOCK_POLL_MS);
 }
 
+// Block mode: one ingestion cycle (the switchover on the first start, then the
+// branch check and the new blocks). The cursor (indexer_state.last_block) is
+// the last ingested block, so the API's indexer-lag check measures ingestion.
+const BLOCK_SYNC_MS = Number(process.env.BLOCK_SYNC_MS || 1000);
+let blockSyncErrors = 0;
+let blockSyncTimer = null;
+
+async function blockCycle() {
+  try {
+    if (!(await blockIngestor.tip())) await blockIngestor.bootstrap();
+    const n = await blockIngestor.syncOnce();
+    if (blockSyncErrors > 0) console.log(`[blocks] ingesting again after ${blockSyncErrors} failed cycle(s)`);
+    blockSyncErrors = 0;
+    return n;
+  } catch (e) {
+    blockSyncErrors++;
+    if (blockSyncErrors === 1 || blockSyncErrors % 30 === 0) console.error(`[blocks] cycle failed (${blockSyncErrors}):`, e.message);
+    return 0;
+  }
+}
+
+function startBlockIngestion() {
+  console.log(`[blocks] trades from blocks via ${RPC_URL}, every ${BLOCK_SYNC_MS}ms`);
+  const loop = async () => {
+    await blockCycle();
+    blockSyncTimer = setTimeout(loop, BLOCK_SYNC_MS);
+  };
+  loop();
+}
+
+/** Push mode keeps no block hashes: a later block-mode start must run the switchover again. */
+async function forgetBlockHashes() {
+  const r = await pool.query(`SELECT to_regclass('trade_blocks') IS NOT NULL AS present`);
+  if (!r.rows[0].present) return;
+  const d = await pool.query('DELETE FROM trade_blocks');
+  if (d.rowCount > 0) console.log(`[indexer] push mode: forgot ${d.rowCount} block hashes of an earlier block-mode run`);
+}
+
 let tradeReportCount = 0;
+let tradeReportIgnored = 0;
 
 function startTradeReportServer() {
   const server = http.createServer(async (req, res) => {
@@ -1144,6 +1205,16 @@ function startTradeReportServer() {
       }
       let body = '';
       req.on('data', c => body += c);
+      if (FROM_BLOCKS) {
+        // Trades come from the blocks: accept the report and store nothing, so
+        // the api and bots keep working unchanged.
+        req.on('end', () => {
+          tradeReportIgnored++;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, indexed: 0, source: 'blocks' }));
+        });
+        return;
+      }
       req.on('end', async () => {
         try {
           const trades = JSON.parse(body);
@@ -1172,14 +1243,18 @@ function startTradeReportServer() {
         }
       });
     } else if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200); res.end(JSON.stringify({ ok: true, trades: tradeReportCount }));
+      res.writeHead(200);
+      res.end(JSON.stringify(FROM_BLOCKS
+        ? { ok: blockSyncErrors < 30 && !blockIngestor.status().halted, source: 'blocks', reportsIgnored: tradeReportIgnored, ...blockIngestor.status() }
+        : { ok: true, trades: tradeReportCount }));
     } else {
       res.writeHead(404); res.end('not found');
     }
   });
   server.listen(REPORT_PORT, REPORT_HOST, () => {
-    console.log(`[indexer] Trade report server on http://${REPORT_HOST}:${REPORT_PORT}/trades`);
+    console.log(`[indexer] Trade report server on http://${REPORT_HOST}:${server.address().port}/trades${FROM_BLOCKS ? ' (block mode: reports are accepted and ignored)' : ''}`);
   });
+  return server;
 }
 
 // ---------------------------------------------------------------------------
@@ -1265,11 +1340,25 @@ async function indexVault() {
   try {
     const st = await pool.query('SELECT last_block FROM vault_index_state WHERE id = 1');
     let from = Number(st.rows[0]?.last_block || VAULT_DEPLOY_BLOCK) + 1;
-    const head = Number(BigInt(await rpc('eth_blockNumber', [])));
+    let head = Number(BigInt(await rpc('eth_blockNumber', [])));
+    // Block mode: read only up to the last ingested block (its hash is known,
+    // so a branch switch above it is undone with the trades: blocks.js).
+    if (FROM_BLOCKS) head = Math.min(head, (await blockIngestor.tip())?.number ?? -1);
     // Chunked so a long gap after downtime cannot blow the RPC's log limit.
     while (from <= head) {
       const to = Math.min(head, from + 4999);
-      const logs = await rpc('eth_getLogs', [{ address: VAULT_ADDRESS, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[VAULT_TOPICS.deposit, VAULT_TOPICS.withdraw]] }]).catch(() => []);
+      const getLogs = rpc('eth_getLogs', [{ address: VAULT_ADDRESS, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[VAULT_TOPICS.deposit, VAULT_TOPICS.withdraw]] }]);
+      // Block mode: an RPC error or a log from another branch leaves the cursor
+      // where it is (push mode keeps its old behaviour).
+      const logs = FROM_BLOCKS ? await getLogs : await getLogs.catch(() => []);
+      if (FROM_BLOCKS) {
+        let sameBranch = true;
+        for (const lg of logs || []) {
+          const h = await blockIngestor.hashAt(Number(BigInt(lg.blockNumber)));
+          if (h && lg.blockHash && h !== lg.blockHash) { sameBranch = false; break; }
+        }
+        if (!sameBranch) { console.warn(`[vault] logs ${from}-${to} come from another branch; reading again next run`); break; }
+      }
       for (const lg of logs || []) {
         const isDeposit = (lg.topics[0] || '').toLowerCase() === VAULT_TOPICS.deposit;
         const account = ('0x' + lg.topics[1].slice(26)).toLowerCase();
@@ -1365,10 +1454,18 @@ async function main() {
   await syncPriceScales();
   setInterval(syncPriceScales, 15_000);
 
-  await backfill();
-  
-  connectWebSocket();
-  startBlockPolling();
+  console.log(`[indexer] Trade source: ${TRADE_SOURCE}`);
+  if (FROM_BLOCKS) {
+    // The vault schema first: the block ingestor deletes vault events on a rewind.
+    await ensureVaultSchema().catch((e) => console.error('[vault] schema:', e.message));
+    await blockIngestor.ensureSchema();
+    startBlockIngestion();
+  } else {
+    await forgetBlockHashes().catch((e) => console.error('[indexer] block hashes:', e.message));
+    await backfill();
+    connectWebSocket();
+    startBlockPolling();
+  }
   startTradeReportServer();
   
   setInterval(aggregateCandles, 60_000);
@@ -1383,8 +1480,10 @@ async function main() {
   ensurePointsSchema().then(() => awardPoints());
   ensureDailyMetricsSchema().then(() => snapshotDailyMetrics()).catch((e) => console.error('[metrics] schema:', e.message));
   setInterval(snapshotDailyMetrics, 300_000);
-  ensureVaultSchema().then(() => indexVault()).catch((e) => console.error('[vault] schema:', e.message));
-  setInterval(indexVault, 60_000);
+  // Block mode: the vault index takes turns with block ingestion (blocks.js).
+  const runVault = FROM_BLOCKS ? () => blockIngestor.exclusive(indexVault) : indexVault;
+  ensureVaultSchema().then(() => runVault()).catch((e) => console.error('[vault] schema:', e.message));
+  setInterval(runVault, 60_000);
 
   // Fire-and-forget historical backfill — don't block startup.
   // We delay 5s to let the API service finish its own oracle warmup.
@@ -1397,16 +1496,25 @@ async function main() {
   console.log('[indexer] Running. Candle aggregation 60s | oracle synth 30s | leaderboard 5m | points 5m.');
 }
 
-main().catch(e => {
-  console.error('[indexer] Fatal:', e);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(e => {
+    console.error('[indexer] Fatal:', e);
+    process.exit(1);
+  });
 
-process.on('SIGINT', async () => {
-  console.log('[indexer] Shutting down...');
-  if (blockPollTimer) clearInterval(blockPollTimer);
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  if (ws) { try { ws.close(); } catch (_) {} }
-  await pool.end();
-  process.exit(0);
-});
+  process.on('SIGINT', async () => {
+    console.log('[indexer] Shutting down...');
+    if (blockPollTimer) clearInterval(blockPollTimer);
+    if (blockSyncTimer) clearTimeout(blockSyncTimer);
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch (_) {} }
+    await pool.end();
+    process.exit(0);
+  });
+} else {
+  // Tests (test/blocks.test.js) drive single cycles against a scratch database.
+  module.exports = {
+    pool, blockIngestor, blockCycle, startTradeReportServer, processEvents, indexVault,
+    aggregateCandles, ensurePriceScaleSchema, ensureVaultSchema, forgetBlockHashes, TRADE_SOURCE,
+  };
+}

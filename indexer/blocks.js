@@ -1,0 +1,457 @@
+// Trades from blocks (TRADE_SOURCE=blocks).
+//
+// The indexer reads every block with eth_getBlockByNumber(n, false) and takes
+// the fills from its `domainEvents` (domain mersennet_orders, kind trade), so
+// each trade carries its real block number and the block's own timestamp. The
+// hash of every ingested block is stored (trade_blocks); each cycle the hash of
+// the last ingested block is compared with the node's. A node can give up
+// unfinalized blocks (after a network split heals, the losing side rolls back up
+// to 256 blocks and follows the other branch; a one-block tie-break replaces a
+// block): on a difference the indexer walks back to where the two agree,
+// deletes what it derived from the blocks above that point (trades, vault
+// events, the block hashes) in one transaction, repairs the candles of that
+// time and ingests the node's branch from there. A batch whose parent hashes
+// do not link to what is stored is not committed (the node switched branch
+// between two requests); the next cycle settles it.
+//
+// Switchover from push mode (WebSocket + report endpoint, approximate block
+// numbers): see bootstrap() below.
+'use strict';
+
+const EPOCH = "TIMESTAMPTZ '1970-01-01'";
+const RESOLUTIONS = [
+  ['1m', '1 minute'], ['5m', '5 minutes'], ['15m', '15 minutes'], ['1h', '1 hour'],
+  ['4h', '4 hours'], ['1d', '1 day'], ['1w', '1 week'],
+];
+const ADDRESS = /^0x[0-9a-f]{40}$/;
+
+const toNum = (hex) => Number(BigInt(hex));
+const hexBlock = (n) => '0x' + n.toString(16);
+const blockTime = (b) => new Date(toNum(b.timestamp) * 1000).toISOString();
+const blockSecs = (b) => toNum(b.timestamp);
+
+/** Integer (hex string, decimal string or safe number) -> decimal string; null unless > 0. */
+function positiveDecimal(v) {
+  let b;
+  try {
+    if (typeof v === 'number' && Number.isSafeInteger(v)) b = BigInt(v);
+    else if (typeof v === 'string' && /^(0x[0-9a-f]+|[0-9]+)$/i.test(v)) b = BigInt(v);
+    else return null;
+  } catch { return null; }
+  return b > 0n ? b.toString() : null;
+}
+
+/**
+ * The fills of one block, in event order, as trades rows (price/size decimal).
+ * `index` is the fill's position in the block: it is stored as microseconds
+ * after the block's timestamp, so every "ORDER BY block_timestamp" (last
+ * price, recent trades, candle open/close) keeps the matching order inside a
+ * block while the time shown stays the block's own second.
+ */
+function tradesOfBlock(block) {
+  const out = [];
+  for (const ev of block.domainEvents || []) {
+    if ((ev.domain || '').toLowerCase() !== 'mersennet_orders' || (ev.kind || '').toLowerCase() !== 'trade') continue;
+    const d = ev.data || {};
+    const marketId = positiveDecimal(d.market_id ?? d.marketId);
+    const price = positiveDecimal(d.price);
+    const size = positiveDecimal(d.size);
+    const taker = String(d.taker || '').toLowerCase();
+    const maker = String(d.maker || '').toLowerCase();
+    if (!marketId || Number(marketId) > 2147483647 || !price || !size || !ADDRESS.test(taker) || !ADDRESS.test(maker)) continue;
+    out.push({ index: out.length, marketId: Number(marketId), taker, maker, side: String(d.side || 'buy').toLowerCase(), price, size });
+  }
+  return out;
+}
+
+/** Insert trades rows [{ n, secs, index, marketId, taker, maker, side, price, size }]; returns rows written. */
+async function insertTrades(client, list) {
+  if (list.length === 0) return 0;
+  const col = (f) => list.map(f);
+  const r = await client.query(
+    `INSERT INTO trades (block_number, block_timestamp, market_id, taker, maker, side, price, size)
+     SELECT n, to_timestamp(secs) + i * interval '1 microsecond', m, tk, mk, sd, px, sz
+       FROM unnest($1::bigint[], $2::bigint[], $3::int[], $4::int[], $5::text[], $6::text[], $7::text[], $8::numeric[], $9::numeric[])
+         AS x(n, secs, i, m, tk, mk, sd, px, sz)
+     ON CONFLICT DO NOTHING`,
+    [col((t) => t.n), col((t) => t.secs), col((t) => t.index), col((t) => t.marketId), col((t) => t.taker), col((t) => t.maker),
+      col((t) => t.side), col((t) => t.price), col((t) => t.size)]);
+  return r.rowCount;
+}
+
+/**
+ * Store a linked run of blocks: their hashes, and the trades of those at or
+ * above `firstWithTrades` (the bootstrap's anchor block below it is a hash
+ * only). Returns { fills, inserted }.
+ */
+async function insertBlocks(client, blocks, { firstWithTrades = 0 } = {}) {
+  const trades = [];
+  const meta = { n: [], h: [], p: [], t: [], c: [] };
+  for (const b of blocks) {
+    const n = toNum(b.number);
+    const ts = blockTime(b);
+    const own = n >= firstWithTrades ? tradesOfBlock(b) : [];
+    for (const t of own) trades.push({ n, secs: blockSecs(b), ...t });
+    meta.n.push(n); meta.h.push(b.hash); meta.p.push(b.parentHash); meta.t.push(ts); meta.c.push(own.length);
+  }
+  const inserted = await insertTrades(client, trades);
+  await client.query(
+    `INSERT INTO trade_blocks (number, hash, parent_hash, timestamp, trades)
+     SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::int[])`,
+    [meta.n, meta.h, meta.p, meta.t, meta.c]);
+  return { fills: trades.length, inserted };
+}
+
+function createBlockIngestor(opts) {
+  const {
+    pool, rpc,
+    log = console,
+    batch = 50,               // blocks per committed batch
+    concurrency = 5,          // parallel eth_getBlockByNumber requests
+    searchDepth = 1024,       // how far below the stored tip a branch switch is looked for
+    keep = 20000,             // block hashes kept (more than searchDepth)
+    bootstrapDepth = 600,     // K: blocks re-ingested below the push-mode cursor at the switchover
+    edgeWindow = 30,          // D: bound on |push stamp - true block| around the switchover height (inclusive)
+    bootstrapMax = 5000,      // blocks ingested inside the switchover transaction (the rest by batches)
+    onRewind = null,          // async (fork, fromTimestamp) => void, after a rewind commits
+  } = opts;
+
+  // One chain-reading job at a time (ingestion, switchover, the vault index):
+  // a rewind must never interleave with a batch that is being written.
+  let queue = Promise.resolve();
+  function exclusive(fn) {
+    const run = queue.then(fn, fn);
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  let hasVault = false; // vault tables present (rewinds delete vault events too)
+  let halted = null;    // reason while ingestion refuses to continue
+  let lastHead = null;  // node head seen by the last cycle
+  let missingCycles = 0; // cycles in a row the node did not serve the next block below its head
+  const stats = { batches: 0, blocks: 0, trades: 0, collapsed: 0, rewinds: 0, removed: 0 };
+
+  async function ensureSchema() {
+    await pool.query(`CREATE TABLE IF NOT EXISTS trade_blocks (
+      number      BIGINT PRIMARY KEY,
+      hash        TEXT NOT NULL,
+      parent_hash TEXT NOT NULL,
+      timestamp   TIMESTAMPTZ NOT NULL,
+      trades      INTEGER NOT NULL DEFAULT 0,
+      ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    const v = await pool.query(`SELECT to_regclass('vault_deposits') IS NOT NULL AND to_regclass('vault_index_state') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'vault_deposits' AND column_name = 'block_number') AS ok`);
+    hasVault = v.rows[0].ok;
+    // Rewinds delete vault events by block (index.js stores the block number).
+    if (hasVault) await pool.query('CREATE INDEX IF NOT EXISTS idx_vault_deposits_block ON vault_deposits (block_number)');
+  }
+
+  async function tip(client = pool) {
+    const r = await client.query('SELECT number, hash FROM trade_blocks ORDER BY number DESC LIMIT 1');
+    return r.rows[0] ? { number: Number(r.rows[0].number), hash: r.rows[0].hash } : null;
+  }
+
+  async function hashAt(n) {
+    const r = await pool.query('SELECT hash FROM trade_blocks WHERE number = $1', [n]);
+    return r.rows[0]?.hash || null;
+  }
+
+  async function getBlock(n) {
+    const b = await rpc('eth_getBlockByNumber', [hexBlock(n), false]);
+    if (!b || !b.hash || !b.number || toNum(b.number) !== n) return null;
+    return b;
+  }
+
+  async function getBlocks(from, to) {
+    if (to < from) return [];
+    const out = new Array(to - from + 1).fill(null);
+    let next = from;
+    const worker = async () => {
+      while (next <= to) {
+        const n = next++;
+        out[n - from] = await getBlock(n);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, to - from + 1) }, worker));
+    return out;
+  }
+
+  /**
+   * Where the stored branch and the node's part: { fork } = the lowest stored
+   * height the node no longer holds; null when they agree (or the node cannot
+   * tell yet: behind, failing over); { halt } when no common block is found
+   * within searchDepth (another chain, or a node reset deeper than that):
+   * then nothing is deleted.
+   */
+  async function findFork(top, head) {
+    // A node behind our tip (failover to a lagging node) is compared where it is.
+    const at = Math.min(top.number, head);
+    const mineAt = at === top.number ? top.hash : await hashAt(at);
+    if (!mineAt) return null;
+    const nodeAt = await getBlock(at);
+    if (!nodeAt || nodeAt.hash === mineAt) return null;
+    const floor = Math.max(0, at - searchDepth);
+    const rows = await pool.query('SELECT number, hash FROM trade_blocks WHERE number >= $1 AND number < $2', [floor, at]);
+    const stored = new Map(rows.rows.map((r) => [Number(r.number), r.hash]));
+    for (let n = at - 1; n >= floor; n--) {
+      const mine = stored.get(n);
+      if (!mine) continue;
+      const b = await getBlock(n);
+      if (!b) return null; // the node stopped answering: decide next cycle
+      if (b.hash === mine) return { fork: n + 1 };
+    }
+    return { halt: `no common block with the node in the ${searchDepth} blocks below ${at}` };
+  }
+
+  /** Delete everything derived from blocks >= fork (one transaction). */
+  async function rewindTo(fork, reason) {
+    const client = await pool.connect();
+    let fromTs = null;
+    try {
+      await client.query('BEGIN');
+      fromTs = (await client.query('SELECT MIN(timestamp) AS t FROM trade_blocks WHERE number >= $1', [fork])).rows[0]?.t || null;
+      const t = await client.query('DELETE FROM trades WHERE block_number >= $1', [fork]);
+      let vault = 0;
+      if (hasVault) {
+        vault = (await client.query('DELETE FROM vault_deposits WHERE block_number >= $1', [fork])).rowCount;
+        await client.query('UPDATE vault_index_state SET last_block = LEAST(last_block, $1) WHERE id = 1', [fork - 1]);
+      }
+      const b = await client.query('DELETE FROM trade_blocks WHERE number >= $1', [fork]);
+      await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [fork - 1]);
+      await client.query('COMMIT');
+      stats.rewinds++;
+      stats.removed += t.rowCount;
+      log.warn(`[blocks] REORG: the node no longer holds blocks from ${fork} (${reason}); removed ${b.rowCount} blocks, ${t.rowCount} trades, ${vault} vault events; ingesting from ${fork}`);
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    if (onRewind && fromTs) await onRewind(fork, fromTs).catch((e) => log.error('[blocks] after rewind:', e.message));
+  }
+
+  /** Write one linked run of blocks with their trades (one transaction). */
+  async function commit(blocks) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // The run must continue the stored tip (always true under the lock; this
+      // guards against a second indexer on the same database).
+      const top = await tip(client);
+      const first = blocks[0];
+      if (!top || toNum(first.number) !== top.number + 1 || first.parentHash !== top.hash) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const r = await insertBlocks(client, blocks);
+      await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [toNum(blocks[blocks.length - 1].number)]);
+      await client.query('COMMIT');
+      stats.batches++;
+      stats.blocks += blocks.length;
+      stats.trades += r.inserted;
+      // Identical fills (same market, taker, maker, price, size) in one block
+      // share the trades unique key and are stored once, as in push mode.
+      stats.collapsed += r.fills - r.inserted;
+      return r;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** One cycle: branch check, then batches up to the node's head. Returns blocks ingested. */
+  async function syncOnce({ maxBatches = 200 } = {}) {
+    return exclusive(async () => {
+      let top = await tip();
+      if (!top) throw new Error('trade_blocks is empty: the switchover (bootstrap) has not run');
+      const head = toNum(await rpc('eth_blockNumber', []));
+      lastHead = head;
+      const f = await findFork(top, head);
+      if (f && f.halt) {
+        if (halted !== f.halt) log.error(`[blocks] HALT: ${f.halt}; nothing deleted, not ingesting (wrong chain behind RPC_URL, or a node reset deeper than the search depth: needs an operator)`);
+        halted = f.halt;
+        return 0;
+      }
+      halted = null;
+      if (f) {
+        await rewindTo(f.fork, 'it followed another branch');
+        top = await tip();
+      }
+      let done = 0;
+      for (let i = 0; i < maxBatches && top.number < head; i++) {
+        const from = top.number + 1;
+        const fetched = await getBlocks(from, Math.min(head, top.number + batch));
+        const run = [];
+        let prev = top.hash;
+        for (const b of fetched) {
+          if (!b || b.parentHash !== prev) break; // missing (node behind, failover) or not linked
+          run.push(b);
+          prev = b.hash;
+        }
+        if (run.length === 0) {
+          if (fetched[0]) log.warn(`[blocks] block ${from} does not continue the stored chain (the node switched branch); checking again next cycle`);
+          else if (++missingCycles % 60 === 1) log.warn(`[blocks] the node (head ${head}) does not serve block ${from} (${missingCycles} cycle(s)): failing over or pruned?`);
+          break;
+        }
+        missingCycles = 0;
+        if (!(await commit(run))) break;
+        done += run.length;
+        top = { number: toNum(run[run.length - 1].number), hash: run[run.length - 1].hash };
+        if (run.length < fetched.length) break;
+      }
+      if (done > 0 && keep > 0) {
+        await pool.query('DELETE FROM trade_blocks WHERE number < $1', [top.number - keep]);
+      }
+      return done;
+    });
+  }
+
+  /**
+   * First start in block mode (trade_blocks empty). Rows written in push mode
+   * carry an approximate block number: the cursor when the push was handled,
+   * the true block minus 0 to a few (dry run 30 Nov: 0 or -1 for 99.7 %, at
+   * most -4). The switchover re-ingests from S = cursor - K, where K exceeds
+   * the node's rollback window (256 blocks): every block a node can still
+   * replace is then hash-tracked, blocks below S are settled.
+   *   - rows stamped >= S + D are deleted (their fill is in a block >= S);
+   *   - rows stamped < S - D stay as they are (their fill is below S);
+   *   - rows stamped in [S - D, S + D) are matched one to one, by (market,
+   *     taker, maker, price, size) and nearest block, to the chain's fills of
+   *     blocks [S - 2D, S + 2D): a row whose fill is in a block >= S is deleted
+   *     (it comes back from its block), a row stamped >= S whose fill is below
+   *     S is moved to its true block, the others stay. A row with no fill on
+   *     the chain (a duplicate push, an orphan) stays below S, goes above.
+   * The blocks from S to the head are ingested in the same transaction, so the
+   * recent trades are never missing. Exact while |stamp - block| <= D around S.
+   */
+  async function bootstrap() {
+    return exclusive(async () => {
+      const existing = await tip();
+      if (existing) return { skipped: true, tip: existing.number };
+      const cursor = Number((await pool.query('SELECT last_block FROM indexer_state WHERE id = 1')).rows[0]?.last_block || 0);
+      const head = toNum(await rpc('eth_blockNumber', []));
+      const D = edgeWindow;
+      if (cursor > 0 && head < cursor - D) {
+        throw new Error(`node head ${head} is below the push cursor ${cursor}: waiting for the node before the switchover`);
+      }
+      // A young chain (or an empty database) starts at block 1.
+      const S = Math.max(1, (cursor > 0 ? Math.min(cursor, head) : head) - bootstrapDepth);
+      const lo = Math.max(0, S - 2 * D);
+      const end = Math.min(head, S + Math.max(bootstrapMax, 2 * D) - 1);
+      if (end < S) throw new Error(`the chain is at block ${head}: nothing to ingest yet`);
+      const blocks = await getBlocks(lo, end);
+      for (let i = 0; i < blocks.length; i++) {
+        if (!blocks[i]) throw new Error(`the node does not serve block ${lo + i}; retrying`);
+        if (i > 0 && blocks[i].parentHash !== blocks[i - 1].hash) throw new Error('the node switched branch during the switchover; retrying');
+      }
+      const byNumber = (n) => blocks[n - lo];
+      const probeLo = Math.max(0, S - Math.floor(D / 2));
+      const key = (t) => [t.marketId, t.taker, t.maker, t.price, t.size].join('|');
+
+      const fills = new Map(); // key -> [{ n, secs, trade }]: the chain's fills of the edge blocks
+      for (let n = lo; n < Math.min(S + 2 * D, end + 1); n++) {
+        const b = byNumber(n);
+        for (const t of tradesOfBlock(b)) {
+          if (!fills.has(key(t))) fills.set(key(t), []);
+          fills.get(key(t)).push({ n, secs: blockSecs(b), trade: t });
+        }
+      }
+
+      const last = end;
+      const c = { deletedAbove: 0, edgeReread: 0, edgeMoved: 0, edgeKept: 0, unmatchedKept: 0, unmatchedDeleted: 0, fillsBelowWithoutRow: 0, inserted: 0 };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // Nothing else may write trades while the edge is settled.
+        await client.query('LOCK TABLE trades IN SHARE ROW EXCLUSIVE MODE');
+        const edge = await client.query(
+          `SELECT id, block_number, market_id, taker, maker, price::text AS price, size::text AS size
+             FROM trades WHERE block_number >= $1 AND block_number < $2 ORDER BY block_number, id`,
+          [S - D, S + D]);
+        const drop = [];
+        const moved = [];
+        for (const r of edge.rows) {
+          const stamp = Number(r.block_number);
+          const cands = fills.get(key({ marketId: Number(r.market_id), taker: r.taker, maker: r.maker, price: r.price, size: r.size })) || [];
+          let best = -1;
+          for (let i = 0; i < cands.length; i++) {
+            if (best < 0 || Math.abs(cands[i].n - stamp) < Math.abs(cands[best].n - stamp)) best = i;
+          }
+          if (best >= 0 && Math.abs(cands[best].n - stamp) <= D) {
+            const fill = cands.splice(best, 1)[0];
+            if (fill.n >= S) { drop.push(r.id); c.edgeReread++; }
+            else if (stamp >= S) { drop.push(r.id); moved.push({ n: fill.n, secs: fill.secs, ...fill.trade }); c.edgeMoved++; }
+            else c.edgeKept++;
+          } else if (stamp >= S) { drop.push(r.id); c.unmatchedDeleted++; }
+          else c.unmatchedKept++;
+        }
+        // Fills just below S (within D/2, so their rows fall in the band) that no
+        // push row stands for: push mode lost them, or stamped them far away.
+        // Reported, not added (a far-stamped row would then be doubled).
+        for (const list of fills.values()) c.fillsBelowWithoutRow += list.filter((f) => f.n >= probeLo && f.n < S).length;
+        if (drop.length) await client.query('DELETE FROM trades WHERE id = ANY($1::bigint[])', [drop]);
+        c.deletedAbove = (await client.query('DELETE FROM trades WHERE block_number >= $1', [S + D])).rowCount;
+        await insertTrades(client, moved);
+        c.inserted = (await insertBlocks(client, blocks.slice(S - 1 - lo, last - lo + 1), { firstWithTrades: S })).inserted;
+        await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [last]);
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+      log.log(`[blocks] switchover: trades from blocks since ${S} (push cursor ${cursor}, head ${head}, K=${bootstrapDepth}, D=${D}): ` +
+        `deleted ${c.deletedAbove} rows stamped >= ${S + D}; edge rows: ${c.edgeReread} re-read from their block, ${c.edgeMoved} moved below ${S}, ` +
+        `${c.edgeKept} kept, unmatched ${c.unmatchedKept} kept / ${c.unmatchedDeleted} deleted; ${c.fillsBelowWithoutRow} fills of blocks ${probeLo}-${S - 1} without a push row; ` +
+        `ingested blocks ${S}-${last} (${c.inserted} trades)${c.unmatchedKept + c.unmatchedDeleted + c.fillsBelowWithoutRow > 0 ? ' (the push stamps were not calm around the switchover height: see these counts)' : ''}`);
+      return { start: S, cursor, head, ingestedTo: last, K: bootstrapDepth, D, ...c };
+    });
+  }
+
+  return {
+    ensureSchema, bootstrap, syncOnce, exclusive, tip, hashAt,
+    status: () => ({ halted, head: lastHead, ...stats }),
+  };
+}
+
+/**
+ * Candles after a rewind: every bucket that holds time >= fromTs is computed
+ * again from the trades now stored (the whole bucket, replaced, not merged),
+ * and a trade bucket left without trades is removed. Older buckets are
+ * untouched; the regular aggregation then merges the new branch's trades in.
+ */
+async function repairCandles(pool, fromTs) {
+  for (const [res, iv] of RESOLUTIONS) {
+    await pool.query(
+      `WITH agg AS (
+         SELECT market_id, date_bin('${iv}', block_timestamp, ${EPOCH}) AS open_time,
+                (array_agg(price ORDER BY block_timestamp ASC, id ASC))[1] AS open,
+                MAX(price) AS high, MIN(price) AS low,
+                (array_agg(price ORDER BY block_timestamp DESC, id DESC))[1] AS close,
+                SUM(size) AS volume, COUNT(*) AS trade_count
+           FROM trades
+          WHERE block_timestamp >= date_bin('${iv}', $1::timestamptz, ${EPOCH})
+            AND NOT EXISTS (SELECT 1 FROM market_relists r
+                             WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
+          GROUP BY 1, 2
+       ), gone AS (
+         DELETE FROM candles c
+          WHERE c.resolution = $2 AND c.trade_count > 0
+            AND c.open_time >= date_bin('${iv}', $1::timestamptz, ${EPOCH})
+            AND NOT EXISTS (SELECT 1 FROM agg a WHERE a.market_id = c.market_id AND a.open_time = c.open_time)
+       )
+       INSERT INTO candles (market_id, resolution, open_time, open, high, low, close, volume, trade_count)
+       SELECT market_id, $2, open_time, open, high, low, close, volume, trade_count FROM agg
+       ON CONFLICT (market_id, resolution, open_time) DO UPDATE SET
+         open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
+         volume = EXCLUDED.volume, trade_count = EXCLUDED.trade_count`,
+      [fromTs, res]);
+  }
+}
+
+module.exports = { createBlockIngestor, repairCandles, tradesOfBlock, positiveDecimal };
