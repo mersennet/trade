@@ -87,6 +87,18 @@ async function initTables() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     used_at TIMESTAMPTZ
   )`);
+  // Replies people type to a bot (the genesis-validator invitation asks operators to answer in
+  // this chat): kept here and forwarded to the ops group, never the chat id.
+  await pool.query(`CREATE TABLE IF NOT EXISTS alert_inbox (
+    id BIGSERIAL PRIMARY KEY,
+    bot TEXT NOT NULL,
+    chat_id BIGINT NOT NULL,
+    username TEXT,
+    addresses TEXT[] NOT NULL DEFAULT '{}',
+    text TEXT NOT NULL,
+    forwarded BOOLEAN NOT NULL DEFAULT FALSE,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS alert_state (
     address TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -218,11 +230,56 @@ async function pollOnce(bot) {
           : `This bot sends Mersennet validator and position alerts. Link it from <a href="https://trade.mersennet.com/staking">trade.mersennet.com/staking</a> (operators) or the account panel on <a href="https://trade.mersennet.com/trade">/trade</a> (traders) — press <b>Telegram alerts</b> there.`);
       } else if (cmd.startsWith('/')) {
         await say(help);
+      } else {
+        // Plain text from a linked chat is a reply to one of our messages: kept and forwarded
+        // to the ops group. Plain text from anyone else still gets nothing.
+        await handleReply(bot, msg, { reply: say });
       }
-      // Plain text in a private chat gets no reply: the bot is not a conversation.
     } catch (e) { console.error('[alerts] update:', e.message); }
   }
 }
+// Forward a reply to the ops group with the feedback bot (the same private group feedback goes to).
+async function forwardToOps(text) {
+  const token = process.env.FEEDBACK_TELEGRAM_BOT_TOKEN;
+  const chat = process.env.FEEDBACK_TELEGRAM_CHAT_ID;
+  if (!token || !chat) return false;
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+  });
+  if (!r.ok) console.warn('[alerts] reply forward status', r.status);
+  return r.ok;
+}
+
+const REPLY_FORWARDS_PER_HOUR = 10;
+
+/**
+ * A plain-text message in a private chat. Linked chats only: stored in alert_inbox, forwarded to
+ * the ops group as plain text (the linked addresses and the username, never the chat id; at most
+ * REPLY_FORWARDS_PER_HOUR per chat) and answered with a short receipt. Returns whether it was kept.
+ */
+async function handleReply(bot, msg, { db = pool, forward = forwardToOps, reply = async () => {} } = {}) {
+  const chatId = msg.chat.id;
+  const links = (await db.query('SELECT address, kind FROM alert_links WHERE chat_id = $1 AND bot = $2 ORDER BY linked_at', [chatId, bot.id])).rows;
+  if (links.length === 0) return false;
+  const username = msg.from && msg.from.username ? msg.from.username : null;
+  const text = String(msg.text).slice(0, 3000);
+  const recent = (await db.query(
+    `SELECT count(*)::int AS c FROM alert_inbox WHERE chat_id = $1 AND bot = $2 AND forwarded AND received_at > NOW() - INTERVAL '1 hour'`,
+    [chatId, bot.id])).rows[0].c;
+  const row = (await db.query(
+    'INSERT INTO alert_inbox (bot, chat_id, username, addresses, text) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+    [bot.id, chatId, username, links.map((l) => l.address), text])).rows[0];
+  if (recent >= REPLY_FORWARDS_PER_HOUR) return true;
+  const who = links.map((l) => `${l.kind} ${l.address}`).join(', ');
+  const sent = await forward(
+    `Reply #${row.id} to the ${bot.id === 'staking' ? 'staking' : 'Node Alert'} bot\nfrom: ${who}${username ? ` (@${username})` : ''}\n\n${text.slice(0, 1500)}`)
+    .catch((e) => { console.warn('[alerts] reply forward:', e.message); return false; });
+  if (sent) await db.query('UPDATE alert_inbox SET forwarded = TRUE WHERE id = $1', [row.id]);
+  await reply('Thanks, your message reached the Mersennet team. We will get back to you.');
+  return true;
+}
+
 async function pollLoop(bot) {
   for (;;) {
     try { await pollOnce(bot); }
@@ -669,4 +726,4 @@ function start() {
   }).catch((e) => console.error('[alerts] init:', e.message));
 }
 
-module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, BOTS };
+module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, handleReply, BOTS };
