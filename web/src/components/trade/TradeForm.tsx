@@ -130,7 +130,7 @@ export default function TradeForm() {
 
   // Real fee tier from 30d volume — same source AccountPanel uses. Falls back
   // to the Base tier so the confirm sheet never shows a hardcoded stale rate.
-  const [feeRates, setFeeRates] = useState<{ maker: number; taker: number }>({ maker: 0, taker: 0.00035 });
+  const [feeRates, setFeeRates] = useState<{ maker: number; taker: number }>({ maker: 0, taker: 0 });
   // The testnet engine charges no maker/taker fee; the schedule is the planned
   // one. While feesCharged is false the estimate is 0 and the sheet says why.
   const [feesCharged, setFeesCharged] = useState(false);
@@ -725,9 +725,9 @@ export default function TradeForm() {
                 </div>
               )}
               {orderSummary && (
-                <div className="flex justify-between pt-1.5 border-t border-border/50" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee; the planned schedule starts at 0% maker / 0.035% taker'}>
+                <div className="flex justify-between pt-1.5 border-t border-border/50" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee'}>
                   <span className="text-dim">{feesCharged ? 'Est. Fee' : 'Fee (testnet)'}</span>
-                  <span className="text-foreground">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0 — no trading fees on testnet'}</span>
+                  <span className="text-foreground">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0: no trading fees on testnet'}</span>
                 </div>
               )}
             </div>
@@ -1280,7 +1280,7 @@ export default function TradeForm() {
               notional at that block is closed by the liquidation keeper. Deposit more collateral or reduce the size.
             </p>
           )}
-          <div className="flex items-center justify-between text-[10px]" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee; the planned schedule starts at 0% maker / 0.035% taker'}>
+          <div className="flex items-center justify-between text-[10px]" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee'}>
             <span className="text-dim">{feesCharged ? 'Est. Fee' : 'Fee'}</span>
             <span className="font-mono text-dim">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0 (testnet)'}</span>
           </div>

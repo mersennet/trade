@@ -299,13 +299,13 @@ export default function AccountPanel() {
             </div>
           );
         })}
-        {feeTier && (
-          <div className="flex items-center justify-between" title={feesCharged ? 'Your fee tier from 30d trading volume (maker / taker)' : `Planned schedule from 30d volume — the testnet charges no trading fee. ${feeTier.name}: ${(feeTier.makerFee * 100).toFixed(3)}% maker / ${(feeTier.takerFee * 100).toFixed(3)}% taker`}>
+        {(feeTier || !feesCharged) && (
+          <div className="flex items-center justify-between" title={feesCharged ? 'Your fee tier from 30d trading volume (maker / taker)' : 'The testnet charges no trading fee'}>
             <span className="text-[11px] text-dim">{feesCharged ? 'Fee Tier' : 'Fees'}</span>
             <span className="text-xs font-mono font-medium text-primary">
-              {feesCharged
+              {feesCharged && feeTier
                 ? `${feeTier.name} · ${(feeTier.makerFee * 100).toFixed(3)}%/${(feeTier.takerFee * 100).toFixed(3)}%`
-                : `0% on testnet · ${feeTier.name} tier`}
+                : '0% on testnet'}
             </span>
           </div>
         )}

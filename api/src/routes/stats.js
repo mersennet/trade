@@ -84,8 +84,8 @@ async function handleStats(req, res) {
       vaultTvl: agg.vaultTvl,
       totalStaked: agg.totalStaked,
       insuranceFund: agg.insuranceFund,
-      feeTiers: FEE_TIERS,
-      // false on the testnet: the engine charges no maker/taker fee; the tiers are the planned schedule.
+      // The testnet charges no maker/taker fee: no tiers are published until fees are charged.
+      feeTiers: FEES_CHARGED ? FEE_TIERS : [],
       feesCharged: FEES_CHARGED,
       openInterest: agg.openInterest,
       statsAgeMs: Date.now() - statsCache.at,
