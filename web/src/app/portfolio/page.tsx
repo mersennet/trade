@@ -1,7 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { cn, formatNumber, formatPrice } from '@/lib/utils';
-import { useToast } from '@/components/shared/Toast';
 import { useWallet } from '@/hooks/useWallet';
 import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker } from '@/lib/api';
 import Link from 'next/link';
@@ -13,19 +12,6 @@ import EquityCurve from '@/components/shared/EquityCurve';
 import { buildEquityCurve } from '@/lib/pnl';
 import { startPoll } from '@/lib/poll';
 import { readVault, type VaultOnChain } from '@/lib/makerVault';
-
-type MarginMode = 'cross' | 'isolated' | 'portfolio';
-
-// Spot-collateral haircut weights — must match the engine's HAIRCUTS map
-// (api/src/services/portfolioMargin.js). Unlisted assets default to 50%.
-const COLLATERAL_WEIGHTS: Record<string, number> = {
-  USDC: 100,
-  BTC: 85,
-  ETH: 80,
-  SOL: 70,
-  MRSN: 60,
-  ARB: 60,
-};
 
 function HealthGauge({ factor }: { factor: number }) {
   const f = typeof factor === 'number' && isFinite(factor) ? factor : 0;
@@ -66,13 +52,10 @@ function StatCard({ label, value, valueClass }: { label: string; value: string; 
 
 export default function PortfolioPage() {
   const { address, isConnected, connect } = useWallet();
-  const { toast } = useToast();
   const [data, setData] = useState<PortfolioMarginData | null>(null);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<TraderProfile | null>(null);
   const [vault, setVault] = useState<VaultOnChain | null>(null);
-  const marginMode = useStore((s) => s.marginMode);
-  const setMarginMode = useStore((s) => s.setMarginMode);
 
   const refresh = useCallback(async () => {
     if (!address) return;
@@ -94,11 +77,6 @@ export default function PortfolioPage() {
       return startPoll(refresh, 10000);
     }
   }, [refresh, address]);
-
-  const handleModeChange = (mode: MarginMode) => {
-    setMarginMode(mode);
-    toast(`Margin mode set to ${mode}`, 'info');
-  };
 
   if (!isConnected) {
     return (
@@ -137,20 +115,11 @@ export default function PortfolioPage() {
           <h1 className="page-title">Portfolio</h1>
           <p className="page-sub">Unified view of positions, collateral, and margin</p>
         </div>
-        <div className="flex items-center gap-px bg-background rounded-md border border-border overflow-hidden">
-          {(['cross', 'isolated', 'portfolio'] as const).map((mode) => (
-            <button
-              key={mode}
-              onClick={() => handleModeChange(mode)}
-              className={cn(
-                'px-3 py-1.5 text-[11.5px] font-medium transition-colors capitalize',
-                marginMode === mode
-                  ? 'bg-foreground/[0.07] text-foreground'
-                  : 'bg-surface-2 text-dim hover:text-foreground'
-              )}
-            >{mode}</button>
-          ))}
-        </div>
+        {/* The chain keeps one cross-margin account per wallet, in MRSN: every position
+            draws on the same collateral. There is no isolated or portfolio mode to pick. */}
+        <span className="px-3 py-1.5 text-[11.5px] font-medium text-dim border border-border rounded-md bg-surface-2" title="One cross-margin account per wallet, collateral in MRSN">
+          Cross margin · MRSN
+        </span>
       </header>
 
       {loading ? (
@@ -252,25 +221,6 @@ export default function PortfolioPage() {
                   </div>
                 </div>
               )}
-              <div className="p-4">
-                <h4 className="text-[10px] text-dim uppercase tracking-wider font-medium mb-3">Spot Holdings (with haircuts)</h4>
-                {data.spotBalances && Array.isArray(data.spotBalances) && data.spotBalances.length > 0 ? (
-                  <div className="space-y-2">
-                    {data.spotBalances.map((sb) => (
-                      <div key={sb.asset} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <TokenLogo symbol={sb.asset} size={18} />
-                          <span className="text-foreground font-medium">{sb.asset}</span>
-                          <span className="text-[10px] text-dim font-mono">({COLLATERAL_WEIGHTS[sb.asset] ?? 50}% weight)</span>
-                        </div>
-                        <span className="font-mono text-muted tabular-nums">{formatNumber(sb.available + sb.locked, 4)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-dim">No spot holdings</p>
-                )}
-              </div>
             </div>
           </div>
 

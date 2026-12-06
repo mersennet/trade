@@ -656,6 +656,9 @@ async function updateLeaderboard() {
 
   for (const period of periods) {
     try {
+      // Rows not rewritten by this run are traders with nothing in the window
+      // any more: removed below, so the daily/weekly boards never show stale rows.
+      const runAt = (await pool.query('SELECT NOW() AS t')).rows[0].t;
       // Per-trader PnL approximation: signed cash-flow over the period, in
       // USD. Negative for buys, positive for sells. Equals realized PnL when
       // positions net to zero, otherwise reads as cost basis with wrong sign
@@ -682,6 +685,9 @@ async function updateLeaderboard() {
              -- and would otherwise dominate the board; real wallets are kept.
              AND taker NOT LIKE '0x00000000000000000000000000000000000000%'
              AND LOWER(taker) <> ALL($4::text[])
+             -- Same trades as points: a zero-rated market only from its relist
+             -- (before it, ARB traded at prices up to 1e10 and made PnL in the billions).
+             AND ${countedTradeSql('$5')}
            GROUP BY taker, market_id
          ),
          agg AS (
@@ -712,8 +718,9 @@ async function updateLeaderboard() {
            best_trade  = EXCLUDED.best_trade,
            worst_trade = EXCLUDED.worst_trade,
            updated_at  = NOW()`,
-        [period.name, period.interval, TRADE_USD_SCALE, BOT_ADDRESSES]
+        [period.name, period.interval, TRADE_USD_SCALE, BOT_ADDRESSES, POINTS_ZERO_MARKETS]
       );
+      await pool.query('DELETE FROM leaderboard WHERE period = $1 AND updated_at < $2', [period.name, runAt]);
       // Purge any previously-stored bot/system rows so the board reflects
       // only real traders going forward.
       await pool.query(

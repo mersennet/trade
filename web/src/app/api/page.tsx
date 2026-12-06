@@ -17,8 +17,6 @@ const ENDPOINTS = [
   { method: 'GET', path: '/leaderboard', desc: 'Get leaderboard rankings' },
   { method: 'GET', path: '/points/:address', desc: 'Get points balance' },
   { method: 'GET', path: '/vault/state', desc: 'Get vault TVL and APY' },
-  { method: 'GET', path: '/staking/state', desc: 'Get staking stats' },
-  { method: 'GET', path: '/competitions', desc: 'List competitions' },
   { method: 'GET', path: '/builder-codes', desc: 'List builder codes' },
   { method: 'GET', path: '/builder-codes/message', desc: 'Text the owner signs to create a code (?owner=&code=&label=)' },
   { method: 'POST', path: '/builder-codes', desc: 'Create a code: { owner, code, label, issuedAt, signature } signed by the owner' },
@@ -27,18 +25,9 @@ const ENDPOINTS = [
   { method: 'GET', path: '/protocol/switches', desc: 'Upcoming protocol switches with ETAs from the observed block time' },
   { method: 'GET', path: '/protocol/upgrades', desc: 'Protocol upgrades: upcoming (live + announced estimate) and completed (actual activation time vs the estimate on record)' },
   { method: 'GET', path: '/nodes/builds', desc: 'Build/version of every reachable node vs the current release' },
-  { method: 'GET', path: '/spot', desc: 'List spot markets' },
-  { method: 'POST', path: '/spot/order', desc: 'Place spot order (preview — writes disabled)' },
-  { method: 'GET', path: '/options/chains', desc: 'Option chains' },
-  { method: 'POST', path: '/options/order', desc: 'Place option order (preview — writes disabled)' },
-  { method: 'GET', path: '/prelaunch', desc: 'Pre-launch markets' },
-  { method: 'GET', path: '/whales/activity', desc: 'Whale activity feed' },
-  { method: 'POST', path: '/agents', desc: 'Create AI trading agent (preview — writes disabled)' },
-  { method: 'POST', path: '/otc/rfq', desc: 'Request for quote (preview — writes disabled)' },
+  { method: 'GET', path: '/whales/activity', desc: 'Large trades (mostly the network\'s own market-making bots)' },
   { method: 'GET', path: '/bridge/chains', desc: 'Bridge chains (disabled — bridge not live)' },
   { method: 'GET', path: '/oracle/prices', desc: 'Oracle price feeds' },
-  { method: 'POST', path: '/paper/order', desc: 'Paper trade order (preview — writes disabled)' },
-  { method: 'GET', path: '/funding-arb/comparison', desc: 'Funding rate comparison' },
   { method: 'GET', path: '/health', desc: 'Health check' },
 ];
 
@@ -101,7 +90,7 @@ const tx = await clob.placeOrder(1, true, 65000, 1, 0, { gasLimit: 300_000 });
 await tx.wait();
 
 // Market data: plain REST reads (no signing)
-const markets = await fetch('https://trade.mersennet.com/markets').then(r => r.json());
+const markets = await fetch('https://trade.mersennet.com/api/v1/markets').then(r => r.json());
 
 // WebSocket stream
 const ws = new WebSocket('${WS_URL}');

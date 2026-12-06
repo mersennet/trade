@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useWallet } from '@/hooks/useWallet';
 import { api, type ProtocolStats, type Trade, type TraderProfile, type TraderStatRow } from '@/lib/api';
 import EquityCurve from '@/components/shared/EquityCurve';
-import { formatNumber, cn } from '@/lib/utils';
+import { formatNumber, cn, formatUsd } from '@/lib/utils';
 
 type Period = '24h' | '7d' | '30d' | 'all';
 
@@ -20,9 +20,10 @@ const num = (v: number | string | undefined): number => {
   return Number.isFinite(n) ? (n as number) : 0;
 };
 
-// Native collateral on Mersennet is MRSN, so amounts are labelled MRSN (no '$').
+// Volume and PnL are in the markets' quote currency (USD-quoted perps); only the
+// collateral is MRSN. So these amounts are dollars, not MRSN.
 function formatMrsn(n: number): string {
-  return `${formatNumber(n, 2)} MRSN`;
+  return formatUsd(n);
 }
 
 interface ComputedStats {

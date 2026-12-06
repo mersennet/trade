@@ -144,7 +144,7 @@ export default function TraderProfilePage() {
               { label: 'Best Trade', value: `${formatNumber(stats.bestTrade)} MRSN`, color: 'text-green' },
               { label: 'Worst Trade', value: `${formatNumber(stats.worstTrade)} MRSN`, color: 'text-red' },
               { label: 'Total P&L', value: `${stats.totalPnl >= 0 ? '+' : ''}${formatNumber(stats.totalPnl)} MRSN`, color: stats.totalPnl >= 0 ? 'text-green' : 'text-red' },
-              { label: 'Profit Factor', value: stats.profitFactor !== null ? stats.profitFactor.toFixed(2) : '—', color: 'text-foreground' },
+              { label: 'Best / worst trade', value: stats.profitFactor !== null ? stats.profitFactor.toFixed(2) : '—', color: 'text-foreground' },
             ].map((item) => (
               <div key={item.label} className="bg-surface border border-border rounded-xl p-3">
                 <p className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1">{item.label}</p>

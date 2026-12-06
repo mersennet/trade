@@ -17,6 +17,7 @@ export const PREVIEW_ROUTES: Record<string, string> = {
   '/sub-accounts': 'Sub-accounts are a labelling tool only; funds stay in your main wallet.',
   '/analytics': 'Personal analytics from indexed fills; some metrics are estimates.',
   '/paper-trading': 'Paper trading uses a virtual balance; nothing is signed or settled.',
+  '/create-market': 'New markets are not listed in the terminal yet: a market created on chain would not appear here, and creating one costs 100 MRSN.',
 };
 
 export function isPreviewRoute(pathname: string | null): boolean {

@@ -485,8 +485,10 @@ async function getMarkPrice(marketId) {
 // Markets with no external listing are priced off their own book, so a swept
 // or polluted book became "the price" (6 Oct: MRSN/USD shown at $16,472, and
 // bots quoting off this feed kept it there). Outside 0.3x-3x of the seed the
-// display falls back to the seed.
-const DISPLAY_REFERENCE_USD = { 1: 115, 5: 100 };
+// display falls back to the seed. ARB (5) has none since its relist at a
+// new price scale: it trades near $0.10 against its external reference, so
+// the old $100 seed showed a wrong "oracle" next to the real mark.
+const DISPLAY_REFERENCE_USD = { 1: 115 };
 
 /** Display-only price with age. Mersennet matches on-chain, so mid is never stale. */
 async function getOraclePriceForDisplay(marketId) {

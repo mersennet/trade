@@ -7,21 +7,26 @@ const router = Router();
 
 // pg returns NUMERIC columns as strings; the web client renders prize_pool via
 // formatUsd → toFixed and would crash on a string, so coerce it to a number.
+// The stored status was set when a row was seeded and never moves on: derive it
+// from the dates, so an ended competition is never shown as active.
+function statusAt(row, now = Date.now()) {
+  const start = row.start_at ? new Date(row.start_at).getTime() : NaN;
+  const end = row.end_at ? new Date(row.end_at).getTime() : NaN;
+  if (Number.isFinite(end) && end <= now) return 'ended';
+  if (Number.isFinite(start) && start > now) return 'upcoming';
+  return row.status === 'cancelled' ? 'cancelled' : 'active';
+}
+
 function shapeCompetition(row) {
-  return { ...row, prize_pool: Number(row.prize_pool) };
+  return { ...row, status: statusAt(row), prize_pool: Number(row.prize_pool) };
 }
 
 router.get('/', async (req, res) => {
   try {
     const status = req.query.status;
-    let query = 'SELECT * FROM competitions ORDER BY start_at DESC';
-    const params = [];
-    if (status) {
-      query = 'SELECT * FROM competitions WHERE status = $1 ORDER BY start_at DESC';
-      params.push(status);
-    }
-    const result = await pool.query(query, params);
-    res.json({ competitions: result.rows.map(shapeCompetition) });
+    const result = await pool.query('SELECT * FROM competitions ORDER BY start_at DESC');
+    const rows = result.rows.map(shapeCompetition);
+    res.json({ competitions: status ? rows.filter((c) => c.status === status) : rows });
   } catch (e) {
     sendError(res, e, 'competitions');
   }
@@ -62,7 +67,8 @@ router.post('/:id/join', strictLimiter, async (req, res) => {
 
     const comp = await pool.query('SELECT * FROM competitions WHERE id = $1', [req.params.id]);
     if (!comp.rows[0]) return res.status(404).json({ error: 'Competition not found' });
-    if (comp.rows[0].status !== 'active' && comp.rows[0].status !== 'upcoming') {
+    const st = statusAt(comp.rows[0]);
+    if (st !== 'active' && st !== 'upcoming') {
       return res.status(400).json({ error: 'Competition is not accepting entries' });
     }
 
@@ -79,3 +85,4 @@ router.post('/:id/join', strictLimiter, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.statusAt = statusAt;
