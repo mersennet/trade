@@ -4,6 +4,7 @@ const pool = require('./db/pool');
 const { getCachedChange24hPct } = require('./services/change24h');
 const { createTradeFeed } = require('./services/tradeFeed');
 const { createSwrCache } = require('./services/swrCache');
+const oiService = require('./services/openInterest');
 
 const WS_CHAIN_URL = process.env.WS_URL || 'wss://rpc.mersennet.com';
 const HEARTBEAT_INTERVAL = 30000;
@@ -13,42 +14,11 @@ const UPDATE_THROTTLE = Number(process.env.WS_UPDATE_MS || 2_000);
 const TRADES_POLL_MS = Number(process.env.WS_TRADES_POLL_MS || 500);
 const VALID_CHANNELS = /^(blocks|ticker:\d+|orderbook:\d+|trades:\d+|trades:followed:0x[0-9a-fA-F]{40})$/;
 
-// OI + long/short account ratios are aggregated from full trade history —
-// too heavy for the per-block refresh, so they are recomputed on a 30s cadence and
-// merged into every ticker broadcast in between.
-const OI_CACHE_MS = 30_000;
-// Stale-while-revalidate: a per-block refresh returns the last sums at once while
-// one background query replaces them, so the order book never waits on a heavy sum.
-const oiCache = createSwrCache({
-  ttlMs: OI_CACHE_MS,
-  fallback: { longSize: 0, longs: 0, shorts: 0 },
-  load: async (marketId) => {
-    const r = await pool.query(
-      `WITH fills AS (
-         SELECT taker AS account, CASE WHEN side = 'buy' THEN size ELSE -size END AS signed
-         FROM trades WHERE market_id = $1
-         UNION ALL
-         SELECT maker AS account, CASE WHEN side = 'buy' THEN -size ELSE size END AS signed
-         FROM trades WHERE market_id = $1
-       ), net AS (
-         SELECT account, SUM(signed)::float8 AS net_size FROM fills GROUP BY account
-       )
-       SELECT
-         COALESCE(SUM(GREATEST(net_size, 0)), 0)::float8 AS long_size,
-         COUNT(*) FILTER (WHERE net_size > 0) AS longs,
-         COUNT(*) FILTER (WHERE net_size < 0) AS shorts
-       FROM net`,
-      [marketId]
-    );
-    const row = r.rows[0] || {};
-    return { longSize: Number(row.long_size || 0), longs: Number(row.longs || 0), shorts: Number(row.shorts || 0) };
-  },
-});
-
-/** Open interest in USD at the current mark (the sizes are cached, the mark is live). */
-async function getOiStats(marketId, markPrice) {
-  const r = await oiCache.get(marketId);
-  return { openInterest: Math.round(r.longSize * (markPrice || 0)), longAccounts: r.longs, shortAccounts: r.shorts };
+// Open interest and long/short accounts: the chain-based snapshot of
+// services/openInterest.js (positions read from the chain every 60 s), the same
+// figure the markets endpoint serves, priced at the live mark on every refresh.
+function getOiStats(marketId, markPrice) {
+  return oiService.openInterest(marketId, markPrice) || { openInterest: 0, longAccounts: 0, shortAccounts: 0 };
 }
 
 // 24h volume and the candle reference for the change: sums over a day of
@@ -213,7 +183,7 @@ function setupWebSocket(server) {
             }
           }
 
-          const oi = await getOiStats(m.id, markPrice);
+          const oi = getOiStats(m.id, markPrice);
           const ticker = {
             type: 'ticker', marketId: m.id, bestBid: bid, bestAsk: ask,
             markPrice, ...(live && live.halted ? { halted: true } : {}),
