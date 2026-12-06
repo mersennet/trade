@@ -84,7 +84,8 @@ const FINAL_TIF = new Set(['ioc', 'fok']);
 /**
  * The orders of one block (domain mersennet_orders): placed (order_submitted)
  * and cancelled (order_cancelled), in event order, for the terminal's order
- * history. Owners in `skip` (the Maker Vault and the bots: thousands of quotes
+ * history. The owner is the account, not the sender: an agent key (setAgent)
+ * places orders for its account. Owners in `skip` (the Maker Vault and the bots: thousands of quotes
  * a day that nobody reads back) are left out. Status at placement: `filled`
  * (nothing left), `open` (a remainder rests on the book), or for IOC/FOK, whose
  * remainder never rests, `partial` / `unfilled`. A resting order that later

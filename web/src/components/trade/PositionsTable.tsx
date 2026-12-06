@@ -665,7 +665,7 @@ export default function PositionsTable() {
           ) : (
             <EmptyState
               label="No order history"
-              hint="The orders you place appear here, read from the chain (kept 90 days)"
+              hint="The orders you place appear here, read from the chain"
             />
           )
         )}

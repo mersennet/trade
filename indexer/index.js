@@ -98,7 +98,8 @@ const blockIngestor = createBlockIngestor({
   // Order history (orders_history) for real users: the Maker Vault's and the
   // bots' quotes are left out.
   orderSkip: [process.env.VAULT_ADDRESS || '0xe77F94c4Bf7D6d2E2371aFdE440a0b9b8a567725', ...BOT_ADDRESSES],
-  orderDays: Number(process.env.ORDER_HISTORY_DAYS || 90),
+  // 90 days on 131071; kept for good elsewhere (the Season 2 missions read it).
+  orderDays: Number(process.env.ORDER_HISTORY_DAYS || (Number(process.env.CHAIN_ID || 131071) === 131071 ? 90 : 0)),
 });
 
 async function getLastIndexedBlock() {
