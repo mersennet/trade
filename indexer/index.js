@@ -685,6 +685,9 @@ async function updateLeaderboard() {
              -- and would otherwise dominate the board; real wallets are kept.
              AND taker NOT LIKE '0x00000000000000000000000000000000000000%'
              AND LOWER(taker) <> ALL($4::text[])
+             -- Forfeited and excluded wallets (excluded_addresses) stay off the
+             -- board, as they do off the points: the two lists must agree.
+             AND LOWER(taker) NOT IN (SELECT address FROM excluded_addresses)
              -- Same trades as points: a zero-rated market only from its relist
              -- (before it, ARB traded at prices up to 1e10 and made PnL in the billions).
              AND ${countedTradeSql('$5')}
