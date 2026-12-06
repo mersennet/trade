@@ -3,6 +3,7 @@ const chain = require('./services/chain');
 const pool = require('./db/pool');
 const { getCachedChange24hPct } = require('./services/change24h');
 const { createTradeFeed } = require('./services/tradeFeed');
+const { createSwrCache } = require('./services/swrCache');
 
 const WS_CHAIN_URL = process.env.WS_URL || 'wss://rpc.mersennet.com';
 const HEARTBEAT_INTERVAL = 30000;
@@ -16,12 +17,12 @@ const VALID_CHANNELS = /^(blocks|ticker:\d+|orderbook:\d+|trades:\d+|trades:foll
 // too heavy for the per-block refresh, so they are recomputed on a 30s cadence and
 // merged into every ticker broadcast in between.
 const OI_CACHE_MS = 30_000;
-const oiCache = new Map(); // marketId -> { openInterest, longAccounts, shortAccounts, ts }
-
-async function getOiStats(marketId, markPrice) {
-  const cached = oiCache.get(marketId);
-  if (cached && Date.now() - cached.ts < OI_CACHE_MS) return cached;
-  try {
+// Stale-while-revalidate: a per-block refresh returns the last sums at once while
+// one background query replaces them, so the order book never waits on a heavy sum.
+const oiCache = createSwrCache({
+  ttlMs: OI_CACHE_MS,
+  fallback: { longSize: 0, longs: 0, shorts: 0 },
+  load: async (marketId) => {
     const r = await pool.query(
       `WITH fills AS (
          SELECT taker AS account, CASE WHEN side = 'buy' THEN size ELSE -size END AS signed
@@ -40,28 +41,23 @@ async function getOiStats(marketId, markPrice) {
       [marketId]
     );
     const row = r.rows[0] || {};
-    const out = {
-      openInterest: Math.round(Number(row.long_size || 0) * (markPrice || 0)),
-      longAccounts: Number(row.longs || 0),
-      shortAccounts: Number(row.shorts || 0),
-      ts: Date.now(),
-    };
-    oiCache.set(marketId, out);
-    return out;
-  } catch {
-    return cached || { openInterest: 0, longAccounts: 0, shortAccounts: 0, ts: 0 };
-  }
+    return { longSize: Number(row.long_size || 0), longs: Number(row.longs || 0), shorts: Number(row.shorts || 0) };
+  },
+});
+
+/** Open interest in USD at the current mark (the sizes are cached, the mark is live). */
+async function getOiStats(marketId, markPrice) {
+  const r = await oiCache.get(marketId);
+  return { openInterest: Math.round(r.longSize * (markPrice || 0)), longAccounts: r.longs, shortAccounts: r.shorts };
 }
 
 // 24h volume and the candle reference for the change: sums over a day of
-// trades, recomputed every 30 s and reused by the per-block ticker in between.
+// trades, recomputed every 30 s in the background and reused in between.
 const DAY_STATS_MS = 30_000;
-const dayStatsCache = new Map(); // marketId -> { volume24h, trades24h, refClose, lastClose, ts }
-
-async function getDayStats(marketId, scale) {
-  const cached = dayStatsCache.get(marketId);
-  if (cached && Date.now() - cached.ts < DAY_STATS_MS) return cached;
-  try {
+const dayStatsCache = createSwrCache({
+  ttlMs: DAY_STATS_MS,
+  fallback: { volume24h: 0, trades24h: 0, refClose: 0, lastClose: 0 },
+  load: async (marketId, scale) => {
     const [volR, chgR] = await Promise.all([
       pool.query(
         `SELECT COALESCE(SUM(price * size), 0)::float8 / $2 as volume,
@@ -84,19 +80,15 @@ async function getDayStats(marketId, scale) {
         [marketId]
       ),
     ]);
-    const out = {
+    return {
       volume24h: Number(volR.rows[0]?.volume || 0),
       trades24h: Number(volR.rows[0]?.trades || 0),
       refClose: Number(chgR.rows[0]?.ref_close || 0),
       lastClose: Number(chgR.rows[0]?.last_close || 0),
-      ts: Date.now(),
     };
-    dayStatsCache.set(marketId, out);
-    return out;
-  } catch {
-    return cached || { volume24h: 0, trades24h: 0, refClose: 0, lastClose: 0, ts: 0 };
-  }
-}
+  },
+});
+const getDayStats = (marketId, scale) => dayStatsCache.get(marketId, scale);
 
 // Shared cache that REST endpoints can also import
 const dataCache = {
