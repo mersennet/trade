@@ -2,16 +2,18 @@ const WebSocket = require('ws');
 const chain = require('./services/chain');
 const pool = require('./db/pool');
 const { getCachedChange24hPct } = require('./services/change24h');
+const { createTradeFeed } = require('./services/tradeFeed');
 
 const WS_CHAIN_URL = process.env.WS_URL || 'wss://rpc.mersennet.com';
 const HEARTBEAT_INTERVAL = 30000;
-const UPDATE_THROTTLE = 5_000; // Refresh every 5s
+// Tickers and order books follow the chain's 2 s blocks; trades are pushed on their own
+// as soon as the indexer has written them (services/tradeFeed.js).
+const UPDATE_THROTTLE = Number(process.env.WS_UPDATE_MS || 2_000);
+const TRADES_POLL_MS = Number(process.env.WS_TRADES_POLL_MS || 500);
 const VALID_CHANNELS = /^(blocks|ticker:\d+|orderbook:\d+|trades:\d+|trades:followed:0x[0-9a-fA-F]{40})$/;
 
-const lastTradeIds = new Map();
-
 // OI + long/short account ratios are aggregated from full trade history —
-// too heavy for the 5s refresh, so they are recomputed on a 30s cadence and
+// too heavy for the per-block refresh, so they are recomputed on a 30s cadence and
 // merged into every ticker broadcast in between.
 const OI_CACHE_MS = 30_000;
 const oiCache = new Map(); // marketId -> { openInterest, longAccounts, shortAccounts, ts }
@@ -51,6 +53,51 @@ async function getOiStats(marketId, markPrice) {
   }
 }
 
+// 24h volume and the candle reference for the change: sums over a day of
+// trades, recomputed every 30 s and reused by the per-block ticker in between.
+const DAY_STATS_MS = 30_000;
+const dayStatsCache = new Map(); // marketId -> { volume24h, trades24h, refClose, lastClose, ts }
+
+async function getDayStats(marketId, scale) {
+  const cached = dayStatsCache.get(marketId);
+  if (cached && Date.now() - cached.ts < DAY_STATS_MS) return cached;
+  try {
+    const [volR, chgR] = await Promise.all([
+      pool.query(
+        `SELECT COALESCE(SUM(price * size), 0)::float8 / $2 as volume,
+                COUNT(*) as trades
+           FROM trades
+           WHERE market_id = $1 AND block_timestamp > NOW() - interval '24 hours'`,
+        [marketId, scale]
+      ),
+      // Reference candle from ~24h ago and the latest candle, both in
+      // the SAME chain price units, so the % is unit-consistent.
+      pool.query(
+        `SELECT
+           (SELECT close FROM candles
+              WHERE market_id = $1 AND resolution = '1h'
+                AND open_time <= NOW() - interval '24 hours'
+              ORDER BY open_time DESC LIMIT 1) AS ref_close,
+           (SELECT close FROM candles
+              WHERE market_id = $1 AND resolution = '1h'
+              ORDER BY open_time DESC LIMIT 1) AS last_close`,
+        [marketId]
+      ),
+    ]);
+    const out = {
+      volume24h: Number(volR.rows[0]?.volume || 0),
+      trades24h: Number(volR.rows[0]?.trades || 0),
+      refClose: Number(chgR.rows[0]?.ref_close || 0),
+      lastClose: Number(chgR.rows[0]?.last_close || 0),
+      ts: Date.now(),
+    };
+    dayStatsCache.set(marketId, out);
+    return out;
+  } catch {
+    return cached || { volume24h: 0, trades24h: 0, refClose: 0, lastClose: 0, ts: 0 };
+  }
+}
+
 // Shared cache that REST endpoints can also import
 const dataCache = {
   tickers: new Map(),
@@ -70,6 +117,7 @@ function setupWebSocket(server) {
   let heartbeatTimer = null;
   let isUpdating = false;
   let lastUpdateStart = 0;
+  let lastRefreshLog = 0;
 
   function connectChainWs() {
     if (chainWs) try { chainWs.close(); } catch (_) {}
@@ -153,31 +201,8 @@ function setupWebSocket(server) {
           if (live) markPrice = live.usd;
 
           // trades.price and trades.size are plain integer chain units.
-          const [volR, chgR] = await Promise.all([
-            pool.query(
-              `SELECT COALESCE(SUM(price * size), 0)::float8 / $2 as volume,
-                      COUNT(*) as trades
-                 FROM trades
-                 WHERE market_id = $1 AND block_timestamp > NOW() - interval '24 hours'`,
-              [m.id, scale]
-            ),
-            // Reference candle from ~24h ago and the latest candle, both in
-            // the SAME chain price units, so the % is unit-consistent.
-            pool.query(
-              `SELECT
-                 (SELECT close FROM candles
-                    WHERE market_id = $1 AND resolution = '1h'
-                      AND open_time <= NOW() - interval '24 hours'
-                    ORDER BY open_time DESC LIMIT 1) AS ref_close,
-                 (SELECT close FROM candles
-                    WHERE market_id = $1 AND resolution = '1h'
-                    ORDER BY open_time DESC LIMIT 1) AS last_close`,
-              [m.id]
-            ),
-          ]);
-
-          const volume24h = Number(volR.rows[0]?.volume || 0);
-          const trades24h = Number(volR.rows[0]?.trades || 0);
+          const day = await getDayStats(m.id, scale);
+          const { volume24h, trades24h } = day;
 
           // 24h change: prefer the real public-exchange feed for markets
           // that have one (BTC/ETH/SOL/ARB). For MRSN (no external feed)
@@ -189,8 +214,8 @@ function setupWebSocket(server) {
           if (Number.isFinite(cached)) {
             change24h = Math.round(cached * 100) / 100;
           } else {
-            const ref = Number(chgR.rows[0]?.ref_close || 0) / scale;
-            const last = Number(chgR.rows[0]?.last_close || 0) / scale;
+            const ref = day.refClose / scale;
+            const last = day.lastClose / scale;
             if (ref > 0 && last > 0) {
               change24h = Math.round(((last - ref) / ref) * 10000) / 100;
             }
@@ -236,43 +261,17 @@ function setupWebSocket(server) {
       });
 
       await Promise.allSettled([...tickerPromises, ...orderbookPromises]);
-      await broadcastRecentTrades();
 
       const elapsed = Date.now() - start;
-      console.log(`[ws] Data refresh: ${elapsed}ms (${chain.MARKETS.length} markets)`);
+      // Every block would flood the log: report a slow refresh, else one line a minute.
+      if (elapsed > UPDATE_THROTTLE || start - lastRefreshLog >= 60_000) {
+        lastRefreshLog = start;
+        console.log(`[ws] Data refresh: ${elapsed}ms (${chain.MARKETS.length} markets)`);
+      }
     } catch (e) {
       console.error('[ws] Update error:', e.message);
     } finally {
       isUpdating = false;
-    }
-  }
-
-  async function broadcastRecentTrades() {
-    for (const m of chain.MARKETS) {
-      try {
-        const lastId = lastTradeIds.get(m.id) || 0;
-        const result = await pool.query(
-          `SELECT id, block_number, block_timestamp, market_id, taker, maker, side, price, size
-           FROM trades WHERE market_id = $1 AND id > $2
-           ORDER BY id DESC LIMIT 20`,
-          [m.id, lastId]
-        );
-        if (result.rows.length > 0) {
-          lastTradeIds.set(m.id, result.rows[0].id);
-          for (const row of result.rows) {
-            const tradeData = {
-              type: 'trade', id: row.id, marketId: row.market_id,
-              side: row.side, price: chain.toHumanPrice(m.id, row.price), size: Number(row.size),
-              time: row.block_timestamp, taker: row.taker, maker: row.maker,
-            };
-            broadcastToChannel(`trades:${m.id}`, tradeData);
-            if (row.taker) broadcastToChannel(`trades:followed:${row.taker.toLowerCase()}`, tradeData);
-            if (row.maker) broadcastToChannel(`trades:followed:${row.maker.toLowerCase()}`, tradeData);
-          }
-        }
-      } catch (e) {
-        console.error(`[ws] Trades broadcast error market ${m.id}:`, e.message);
-      }
     }
   }
 
@@ -375,11 +374,15 @@ function setupWebSocket(server) {
   // Reliable polling fallback (WS events may not flow through Nginx proxy)
   setInterval(() => throttledUpdate(), UPDATE_THROTTLE);
 
+  // Trades: pushed as soon as the indexer has written them, not with the refresh.
+  const tradeFeed = createTradeFeed({ query: (sql, params) => pool.query(sql, params), broadcast: broadcastToChannel, toHumanPrice: chain.toHumanPrice });
+  setInterval(() => tradeFeed.poll(), TRADES_POLL_MS);
+
   wss.on('close', () => {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
   });
 
-  console.log(`[ws] WebSocket server ready on /ws (heartbeat: ${HEARTBEAT_INTERVAL / 1000}s)`);
+  console.log(`[ws] WebSocket server ready on /ws (heartbeat: ${HEARTBEAT_INTERVAL / 1000}s, book and ticker every ${UPDATE_THROTTLE} ms, trades every ${TRADES_POLL_MS} ms)`);
   return wss;
 }
 
