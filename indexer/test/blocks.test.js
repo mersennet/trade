@@ -26,6 +26,7 @@ const BASE_TS = Math.floor(Date.now() / 1000) - 3600; // blocks of the last hour
 // ── The fake node: one chain, replaceable from any height ──────────────────
 let chain = [];
 let afterServe = null; // hook(n): called after block n is served (switch mid-batch)
+let serveGenesis = true; // our nodes answer null for block 0 (eth_getBlockByNumber("0x0"))
 const tradeOf = (n, branch, i) => ({
   maker: VAULT, taker: addr(`taker ${branch} ${(n + i) % 5}`), market_id: hex(1 + ((n + i) % 4)),
   side: (n + i) % 2 ? 'sell' : 'buy', price: hex(1600 + n * 3 + i), size: hex(1 + i),
@@ -69,7 +70,7 @@ const server = http.createServer((req, res) => {
     if (method === 'eth_blockNumber') result = hex(chain.length - 1);
     else if (method === 'eth_getBlockByNumber') {
       const n = parseInt(params[0], 16);
-      result = chain[n] ? pub(chain[n]) : null;
+      result = chain[n] && (n > 0 || serveGenesis) ? pub(chain[n]) : null;
       if (result && afterServe) afterServe(n);
     } else if (method === 'eth_getLogs') {
       const [from, to] = [parseInt(params[0].fromBlock, 16), parseInt(params[0].toBlock, 16)];
@@ -367,5 +368,21 @@ test('trades from blocks follow the node across branch switches', async (t) => {
     assert.deepStrictEqual(await rowsFrom(0), expectedRows(1));
     await hashesMatch();
     await orderMatches(1);
+  });
+  await t.test('12. Genesis day: the database reset, the chain already past the bootstrap depth, block 0 not served', async () => {
+    await ix.forgetBlockHashes();
+    await ix.pool.query('TRUNCATE trades, orders_history; UPDATE indexer_state SET last_block = 0');
+    serveGenesis = false;
+    chain = [];
+    build(0, 75, 'genesis day'); // head 75 > SWITCHOVER_DEPTH 20 + edge
+    await ix.blockCycle();
+    await ix.blockCycle();
+    await sameAsChain(1, 'every trade and order from block 1');
+    const top = await q('SELECT number::int AS n, hash FROM trade_blocks ORDER BY number LIMIT 1');
+    assert.deepStrictEqual(top[0], { n: 0, hash: chain[1].parentHash }, 'anchored at the genesis hash block 1 names');
+    build(76, 90, 'genesis day');
+    await ix.blockCycle();
+    await sameAsChain(1);
+    serveGenesis = true;
   });
 });

@@ -437,12 +437,18 @@ function createBlockIngestor(opts) {
       if (cursor > 0 && head < cursor - D) {
         throw new Error(`node head ${head} is below the push cursor ${cursor}: waiting for the node before the switchover`);
       }
-      // A young chain (or an empty database) starts at block 1.
-      const S = Math.max(1, (cursor > 0 ? Math.min(cursor, head) : head) - bootstrapDepth);
+      // An empty database (no push-mode cursor: a new chain, or the tables
+      // reset for one) takes every block from 1; push-mode history starts K
+      // blocks below its cursor.
+      const S = cursor > 0 ? Math.max(1, Math.min(cursor, head) - bootstrapDepth) : 1;
       const lo = Math.max(0, S - 2 * D);
       const end = Math.min(head, S + Math.max(bootstrapMax, 2 * D) - 1);
       if (end < S) throw new Error(`the chain is at block ${head}: nothing to ingest yet`);
       const blocks = await getBlocks(lo, end);
+      // Our nodes do not serve block 0: anchor at the genesis hash block 1 names.
+      if (lo === 0 && !blocks[0] && blocks[1]) {
+        blocks[0] = { number: '0x0', hash: blocks[1].parentHash, parentHash: '0x' + '00'.repeat(32), timestamp: blocks[1].timestamp, domainEvents: [] };
+      }
       for (let i = 0; i < blocks.length; i++) {
         if (!blocks[i]) throw new Error(`the node does not serve block ${lo + i}; retrying`);
         if (i > 0 && blocks[i].parentHash !== blocks[i - 1].hash) throw new Error('the node switched branch during the switchover; retrying');

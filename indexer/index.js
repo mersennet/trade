@@ -1491,8 +1491,8 @@ async function main() {
   setInterval(synthesizeOracleCandles, 30_000);
 
   aggregateCandles();
-  updateLeaderboard();
-  ensurePointsSchema().then(() => awardPoints());
+  // The leaderboard reads excluded_addresses, which the points schema creates on a fresh database.
+  ensurePointsSchema().then(() => { updateLeaderboard(); awardPoints(); });
   ensureDailyMetricsSchema().then(() => snapshotDailyMetrics()).catch((e) => console.error('[metrics] schema:', e.message));
   setInterval(snapshotDailyMetrics, 300_000);
   // Block mode: the vault index takes turns with block ingestion (blocks.js).
