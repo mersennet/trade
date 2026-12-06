@@ -79,22 +79,97 @@ async function insertTrades(client, list) {
   return r.rowCount;
 }
 
+const FINAL_TIF = new Set(['ioc', 'fok']);
+
+/**
+ * The orders of one block (domain mersennet_orders): placed (order_submitted)
+ * and cancelled (order_cancelled), in event order, for the terminal's order
+ * history. Owners in `skip` (the Maker Vault and the bots: thousands of quotes
+ * a day that nobody reads back) are left out. Status at placement: `filled`
+ * (nothing left), `open` (a remainder rests on the book), or for IOC/FOK, whose
+ * remainder never rests, `partial` / `unfilled`. A resting order that later
+ * fills emits no order event; the API checks open orders on the chain.
+ */
+function ordersOfBlock(block, skip = new Set()) {
+  const placed = [];
+  const cancelled = [];
+  const n = toNum(block.number);
+  (block.domainEvents || []).forEach((ev, i) => {
+    if ((ev.domain || '').toLowerCase() !== 'mersennet_orders') return;
+    const kind = (ev.kind || '').toLowerCase();
+    if (kind !== 'order_submitted' && kind !== 'order_cancelled') return;
+    const d = ev.data || {};
+    const owner = String(d.owner || '').toLowerCase();
+    if (!ADDRESS.test(owner) || skip.has(owner)) return;
+    // An order filled in full never rests and gets no id (order_id null): it
+    // is keyed by its block and event position instead ("<block>:<index>").
+    const chainId = positiveDecimal(d.order_id ?? d.orderId);
+    if (kind === 'order_cancelled') { if (chainId) cancelled.push(chainId); return; }
+    const orderId = chainId || `${n}:${i}`;
+    const marketId = positiveDecimal(d.market_id ?? d.marketId);
+    const price = positiveDecimal(d.price);
+    const size = positiveDecimal(d.size);
+    if (!marketId || Number(marketId) > 2147483647 || !price || !size) return;
+    const filled = positiveDecimal(d.filled) || '0';
+    const remaining = positiveDecimal(d.remaining) || '0';
+    const tif = String(d.tif || 'gtc').toLowerCase().slice(0, 16);
+    const status = remaining === '0' ? 'filled'
+      : FINAL_TIF.has(tif) ? (filled === '0' ? 'unfilled' : 'partial')
+        : 'open';
+    placed.push({ orderId, owner, marketId: Number(marketId), side: String(d.side || 'buy').toLowerCase() === 'sell' ? 'sell' : 'buy', price, size, filled, status, tif });
+  });
+  return { placed, cancelled };
+}
+
+/** Write the orders of a run of blocks: [{ n, ts, placed, cancelled }] (placed first, then the cancels). */
+async function insertOrders(client, list) {
+  const p = { id: [], n: [], owner: [], m: [], side: [], price: [], size: [], filled: [], status: [], tif: [], ts: [] };
+  const c = { id: [], n: [], ts: [] };
+  for (const { n, ts, placed, cancelled } of list) {
+    for (const o of placed) {
+      p.id.push(o.orderId); p.n.push(n); p.owner.push(o.owner); p.m.push(o.marketId); p.side.push(o.side);
+      p.price.push(o.price); p.size.push(o.size); p.filled.push(o.filled); p.status.push(o.status); p.tif.push(o.tif); p.ts.push(ts);
+    }
+    for (const id of cancelled) { c.id.push(id); c.n.push(n); c.ts.push(ts); }
+  }
+  if (p.id.length) {
+    await client.query(
+      `INSERT INTO orders_history (order_id, block_number, owner, market_id, side, price, size, filled, status, tif, created_at, updated_at)
+       SELECT id, n, owner, m, side, price, size, filled, status, tif, ts, ts
+         FROM unnest($1::text[], $2::bigint[], $3::text[], $4::int[], $5::text[], $6::numeric[], $7::numeric[], $8::numeric[], $9::text[], $10::text[], $11::timestamptz[])
+           AS u(id, n, owner, m, side, price, size, filled, status, tif, ts)
+       ON CONFLICT (order_id) DO NOTHING`,
+      [p.id, p.n, p.owner, p.m, p.side, p.price, p.size, p.filled, p.status, p.tif, p.ts]);
+  }
+  if (c.id.length) {
+    await client.query(
+      `UPDATE orders_history o SET status = 'cancelled', closed_block = u.n, updated_at = u.ts
+         FROM unnest($1::text[], $2::bigint[], $3::timestamptz[]) AS u(id, n, ts)
+        WHERE o.order_id = u.id AND o.status = 'open'`,
+      [c.id, c.n, c.ts]);
+  }
+  return p.id.length;
+}
+
 /**
  * Store a linked run of blocks: their hashes, and the trades of those at or
  * above `firstWithTrades` (the bootstrap's anchor block below it is a hash
  * only). Returns { fills, inserted }.
  */
-async function insertBlocks(client, blocks, { firstWithTrades = 0 } = {}) {
+async function insertBlocks(client, blocks, { firstWithTrades = 0, orders = null } = {}) {
   const trades = [];
   const meta = { n: [], h: [], p: [], t: [], c: [] };
+  const orderRuns = [];
   for (const b of blocks) {
     const n = toNum(b.number);
     const ts = blockTime(b);
     const own = n >= firstWithTrades ? tradesOfBlock(b) : [];
     for (const t of own) trades.push({ n, secs: blockSecs(b), ...t });
     meta.n.push(n); meta.h.push(b.hash); meta.p.push(b.parentHash); meta.t.push(ts); meta.c.push(own.length);
+    if (orders && n >= firstWithTrades) orderRuns.push({ n, ts, ...ordersOfBlock(b, orders.skip) });
   }
   const inserted = await insertTrades(client, trades);
+  if (orderRuns.length) await insertOrders(client, orderRuns);
   await client.query(
     `INSERT INTO trade_blocks (number, hash, parent_hash, timestamp, trades)
      SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::int[])`,
@@ -114,7 +189,10 @@ function createBlockIngestor(opts) {
     edgeWindow = 30,          // D: bound on |push stamp - true block| around the switchover height (inclusive)
     bootstrapMax = 5000,      // blocks ingested inside the switchover transaction (the rest by batches)
     onRewind = null,          // async (fork, fromTimestamp) => void, after a rewind commits
+    orderSkip = [],           // owners whose orders are not kept in orders_history (vault, bots)
+    orderDays = 90,           // orders_history kept this many days (0: forever)
   } = opts;
+  const skipOwners = new Set(orderSkip.map((a) => String(a).toLowerCase()));
 
   // One chain-reading job at a time (ingestion, switchover, the vault index):
   // a rewind must never interleave with a batch that is being written.
@@ -126,6 +204,8 @@ function createBlockIngestor(opts) {
   }
 
   let hasVault = false; // vault tables present (rewinds delete vault events too)
+  let orders = null;    // { skip } once orders_history is ready: orders are taken from the blocks too
+  let prunedAt = 0;     // last orders_history retention pass (ms)
   let halted = null;    // reason while ingestion refuses to continue
   let lastHead = null;  // node head seen by the last cycle
   let missingCycles = 0; // cycles in a row the node did not serve the next block below its head
@@ -145,6 +225,15 @@ function createBlockIngestor(opts) {
     hasVault = v.rows[0].ok;
     // Rewinds delete vault events by block (index.js stores the block number).
     if (hasVault) await pool.query('CREATE INDEX IF NOT EXISTS idx_vault_deposits_block ON vault_deposits (block_number)');
+    const o = await pool.query(`SELECT to_regclass('orders_history') IS NOT NULL AS ok`);
+    if (o.rows[0].ok) {
+      // closed_block: the block that closed an open order (a cancel), undone by a rewind.
+      await pool.query('ALTER TABLE orders_history ADD COLUMN IF NOT EXISTS closed_block BIGINT');
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_orders_history_block ON orders_history (block_number)');
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_orders_history_closed ON orders_history (closed_block) WHERE closed_block IS NOT NULL');
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_orders_history_owner_block ON orders_history (owner, block_number DESC)');
+      orders = { skip: skipOwners };
+    }
   }
 
   async function tip(client = pool) {
@@ -217,12 +306,17 @@ function createBlockIngestor(opts) {
         vault = (await client.query('DELETE FROM vault_deposits WHERE block_number >= $1', [fork])).rowCount;
         await client.query('UPDATE vault_index_state SET last_block = LEAST(last_block, $1) WHERE id = 1', [fork - 1]);
       }
+      let ord = 0;
+      if (orders) {
+        ord = (await client.query('DELETE FROM orders_history WHERE block_number >= $1', [fork])).rowCount;
+        await client.query(`UPDATE orders_history SET status = 'open', closed_block = NULL WHERE closed_block >= $1`, [fork]);
+      }
       const b = await client.query('DELETE FROM trade_blocks WHERE number >= $1', [fork]);
       await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [fork - 1]);
       await client.query('COMMIT');
       stats.rewinds++;
       stats.removed += t.rowCount;
-      log.warn(`[blocks] REORG: the node no longer holds blocks from ${fork} (${reason}); removed ${b.rowCount} blocks, ${t.rowCount} trades, ${vault} vault events; ingesting from ${fork}`);
+      log.warn(`[blocks] REORG: the node no longer holds blocks from ${fork} (${reason}); removed ${b.rowCount} blocks, ${t.rowCount} trades, ${vault} vault events, ${ord} orders; ingesting from ${fork}`);
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
       throw e;
@@ -245,7 +339,7 @@ function createBlockIngestor(opts) {
         await client.query('ROLLBACK');
         return null;
       }
-      const r = await insertBlocks(client, blocks);
+      const r = await insertBlocks(client, blocks, { orders });
       await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [toNum(blocks[blocks.length - 1].number)]);
       await client.query('COMMIT');
       stats.batches++;
@@ -305,6 +399,10 @@ function createBlockIngestor(opts) {
       }
       if (done > 0 && keep > 0) {
         await pool.query('DELETE FROM trade_blocks WHERE number < $1', [top.number - keep]);
+      }
+      if (orders && orderDays > 0 && Date.now() - prunedAt > 3_600_000) {
+        prunedAt = Date.now();
+        await pool.query(`DELETE FROM orders_history WHERE created_at < NOW() - make_interval(days => $1)`, [orderDays]);
       }
       return done;
     });
@@ -396,7 +494,7 @@ function createBlockIngestor(opts) {
         if (drop.length) await client.query('DELETE FROM trades WHERE id = ANY($1::bigint[])', [drop]);
         c.deletedAbove = (await client.query('DELETE FROM trades WHERE block_number >= $1', [S + D])).rowCount;
         await insertTrades(client, moved);
-        c.inserted = (await insertBlocks(client, blocks.slice(S - 1 - lo, last - lo + 1), { firstWithTrades: S })).inserted;
+        c.inserted = (await insertBlocks(client, blocks.slice(S - 1 - lo, last - lo + 1), { firstWithTrades: S, orders })).inserted;
         await client.query('UPDATE indexer_state SET last_block = $1, last_indexed_at = NOW() WHERE id = 1', [last]);
         await client.query('COMMIT');
       } catch (e) {
@@ -454,4 +552,4 @@ async function repairCandles(pool, fromTs) {
   }
 }
 
-module.exports = { createBlockIngestor, repairCandles, tradesOfBlock, positiveDecimal };
+module.exports = { createBlockIngestor, repairCandles, tradesOfBlock, ordersOfBlock, insertOrders, positiveDecimal };

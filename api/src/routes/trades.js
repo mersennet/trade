@@ -45,20 +45,20 @@ router.get('/export/:address', async (req, res) => {
 router.get('/export-orders/:address', async (req, res) => {
   try {
     const addr = req.params.address.toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(addr)) return res.status(400).json({ error: 'Invalid address' });
     const result = await pool.query(
-      `SELECT created_at, order_id, market_id, side, price, size, filled, status, tif, block_number
-       FROM orders_history WHERE owner = $1 ORDER BY created_at DESC LIMIT 5000`,
+      `SELECT created_at, updated_at, order_id, market_id, side, price, size, filled, status, tif, block_number
+       FROM orders_history WHERE owner = $1 ORDER BY block_number DESC, created_at DESC, order_id DESC LIMIT 5000`,
       [addr]
     );
-    const marketMap = {};
-    for (const m of chain.MARKETS) marketMap[m.id] = m.symbol;
-    const lines = ['Date,OrderId,Market,Side,Price,Size,Filled,Status,TIF,Block'];
-    for (const r of result.rows) {
+    const { historyRows, openOrderIds } = require('./orders');
+    const openIds = result.rows.some((r) => r.status === 'open') ? await openOrderIds(addr) : null;
+    const rows = historyRows(result.rows, openIds);
+    const lines = ['Date,OrderId,Market,Side,Price,Size,Filled at placement,Status,TIF,Block'];
+    for (const r of rows) {
       lines.push([
         new Date(r.created_at).toISOString(),
-        r.order_id,
-        marketMap[r.market_id] || `Market #${r.market_id}`,
-        r.side, r.price, r.size, r.filled, r.status, r.tif, r.block_number,
+        r.order_id, r.market, r.side, r.price, r.size, r.filled, r.status, r.tif, r.block_number,
       ].join(','));
     }
     res.setHeader('Content-Type', 'text/csv');

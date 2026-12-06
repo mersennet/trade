@@ -606,6 +606,7 @@ export default function PositionsTable() {
             <table className="w-full text-xs">
               <thead><tr className="text-dim text-[10px] border-b border-border">
                 <th className="text-left px-3 py-2 font-medium">Time</th>
+                <th className="text-left px-2 py-2 font-medium">Market</th>
                 <th className="text-left px-2 py-2 font-medium">Side</th>
                 <th className="text-right px-2 py-2 font-medium">Price</th>
                 <th className="text-right px-2 py-2 font-medium">Size</th>
@@ -614,26 +615,36 @@ export default function PositionsTable() {
               </tr></thead>
               <tbody>
                 {orderHistory.map((o, i) => {
-                  const rec = o as Order & { created_at?: string; block_number?: number };
+                  const rec = o as Order & { created_at?: string; block_number?: number; market?: string; status?: string };
                   const when = rec.created_at ? new Date(rec.created_at) : null;
+                  const statusTitle: Record<string, string> = {
+                    open: 'Resting on the book',
+                    filled: 'Filled when placed',
+                    closed: 'No longer on the book: filled, expired or closed by a liquidation',
+                    cancelled: 'Cancelled',
+                    partial: 'Partly filled; the rest was not kept (IOC/FOK)',
+                    unfilled: 'Not filled; nothing was kept (IOC/FOK)',
+                  };
                   return (
                     <tr key={i} className="border-b border-border/30 hover:bg-surface-2/50 transition-colors">
                       <td className="px-3 py-2 text-dim font-mono text-[10px] whitespace-nowrap" title={when ? when.toLocaleString() : ''}>
                         {when ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
                       </td>
-                      <td className={cn('px-2 py-2 font-semibold', o.side?.toLowerCase() === 'buy' ? 'text-green' : 'text-red')}>
+                      <td className="px-2 py-2 text-foreground/80">{rec.market || '—'}</td>
+                      <td className={cn('px-2 py-2 font-semibold capitalize', o.side?.toLowerCase() === 'buy' ? 'text-green' : 'text-red')}>
                         {o.side}
                       </td>
                       <td className="px-2 py-2 text-right text-foreground/70 font-mono tabular-nums">{o.price}</td>
                       <td className="px-2 py-2 text-right text-foreground/70 font-mono tabular-nums">{o.size}</td>
                       <td className="px-2 py-2 text-right">
-                        <span className={cn(
-                          'text-[10px] px-1.5 py-0.5 rounded font-medium',
-                          o.status === 'filled' ? 'bg-green/10 text-green' :
-                          o.status === 'cancelled' ? 'bg-red/10 text-red' :
-                          'bg-yellow/10 text-yellow'
+                        <span title={statusTitle[rec.status || ''] || ''} className={cn(
+                          'text-[10px] px-1.5 py-0.5 rounded font-medium capitalize',
+                          rec.status === 'filled' ? 'bg-green/10 text-green' :
+                          rec.status === 'cancelled' ? 'bg-red/10 text-red' :
+                          rec.status === 'open' ? 'bg-yellow/10 text-yellow' :
+                          'bg-surface-2 text-dim'
                         )}>
-                          {o.status || 'unknown'}
+                          {rec.status || 'unknown'}
                         </span>
                       </td>
                       <td className="px-2 py-2 text-right font-mono text-[10px]">
@@ -654,7 +665,7 @@ export default function PositionsTable() {
           ) : (
             <EmptyState
               label="No order history"
-              hint="Filled and cancelled orders will appear here"
+              hint="The orders you place appear here, read from the chain (kept 90 days)"
             />
           )
         )}

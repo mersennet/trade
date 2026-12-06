@@ -75,19 +75,67 @@ router.get('/:address/conditional', async (req, res) => {
   }
 });
 
+/**
+ * Order history rows (indexer: orders_history, from the blocks) for display:
+ * human prices at the market's current scale, the market's symbol, and the
+ * status resolved against the chain. A resting order that fills emits no order
+ * event, so a row still `open` that is no longer among the account's open
+ * orders is `closed` (filled, expired or closed by a liquidation).
+ * `openIds` is a Set of open order ids, or null when the chain could not say.
+ */
+function historyRows(rows, openIds) {
+  const symbols = {};
+  for (const m of chain.MARKETS || []) symbols[m.id] = m.symbol;
+  return rows.map((r) => {
+    const id = String(r.order_id);
+    let status = r.status;
+    if (status === 'open' && openIds && !openIds.has(id)) status = 'closed';
+    return {
+      order_id: id,
+      block_number: Number(r.block_number),
+      market_id: Number(r.market_id),
+      market: symbols[r.market_id] || `Market #${r.market_id}`,
+      side: r.side,
+      price: chain.toHumanPrice(Number(r.market_id), r.price),
+      size: Number(r.size),
+      filled: Number(r.filled),
+      status,
+      tif: r.tif,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  });
+}
+
+async function openOrderIds(addr) {
+  try {
+    const raw = await chain.getOpenOrders(addr);
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.orders) ? raw.orders : null;
+    if (!list) return null;
+    return new Set(list.map((o) => {
+      const v = o.id ?? o.order_id ?? o.orderId;
+      try { return BigInt(v).toString(); } catch { return String(v); }
+    }));
+  } catch {
+    return null;
+  }
+}
+
 router.get('/:address/history', async (req, res) => {
   try {
     const addr = req.params.address.toLowerCase();
+    if (!ETH_ADDR_RE.test(addr)) return res.status(400).json({ error: 'Invalid address' });
     const limit = Math.min(Number(req.query.limit) || 50, 500);
-    const offset = Number(req.query.offset) || 0;
+    const offset = Math.max(0, Number(req.query.offset) || 0);
 
     const result = await pool.query(
-      `SELECT * FROM orders_history WHERE owner = $1
-       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+      `SELECT order_id, block_number, market_id, side, price, size, filled, status, tif, created_at, updated_at
+         FROM orders_history WHERE owner = $1
+        ORDER BY block_number DESC, created_at DESC, order_id DESC LIMIT $2 OFFSET $3`,
       [addr, limit, offset]
     );
-
-    res.json({ orders: result.rows, limit, offset });
+    const openIds = result.rows.some((r) => r.status === 'open') ? await openOrderIds(addr) : null;
+    res.json({ orders: historyRows(result.rows, openIds), limit, offset });
   } catch (e) {
     sendError(res, e, 'orders');
   }
@@ -293,3 +341,5 @@ router.delete('/twap/:id', strictLimiter, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.historyRows = historyRows;
+module.exports.openOrderIds = openOrderIds;

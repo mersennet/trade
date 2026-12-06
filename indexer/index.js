@@ -95,6 +95,10 @@ const blockIngestor = createBlockIngestor({
   bootstrapDepth: Number(process.env.SWITCHOVER_DEPTH || 600),
   edgeWindow: Number(process.env.SWITCHOVER_EDGE || 30),
   onRewind: (_fork, fromTs) => repairCandles(pool, fromTs),
+  // Order history (orders_history) for real users: the Maker Vault's and the
+  // bots' quotes are left out.
+  orderSkip: [process.env.VAULT_ADDRESS || '0xe77F94c4Bf7D6d2E2371aFdE440a0b9b8a567725', ...BOT_ADDRESSES],
+  orderDays: Number(process.env.ORDER_HISTORY_DAYS || 90),
 });
 
 async function getLastIndexedBlock() {

@@ -30,12 +30,18 @@ const tradeOf = (n, branch, i) => ({
   maker: VAULT, taker: addr(`taker ${branch} ${(n + i) % 5}`), market_id: hex(1 + ((n + i) % 4)),
   side: (n + i) % 2 ? 'sell' : 'buy', price: hex(1600 + n * 3 + i), size: hex(1 + i),
 });
+const RESTER = addr('rester');
 function makeBlock(n, branch, parentHash, trades, vaultDeposit) {
   const events = [];
-  for (const t of trades) {
+  trades.forEach((t, i) => {
     events.push({ domain: 'mersennet_orders', kind: 'order_submitted', data: { owner: t.taker, market_id: t.market_id, order_id: null, price: t.price, size: t.size, filled: t.size, remaining: '0x0', side: t.side, tif: 'ioc' } });
     events.push({ domain: 'mersennet_orders', kind: 'trade', data: t });
-  }
+  });
+  // The vault's quotes are not kept; a user's resting order every 5 blocks,
+  // cancelled 4 blocks later (except on branch D: a rewind must reopen it).
+  events.push({ domain: 'mersennet_orders', kind: 'order_submitted', data: { owner: VAULT, market_id: '0x1', order_id: hex(3_000_000 + n), price: '0x64', size: '0x1', filled: '0x0', remaining: '0x1', side: 'buy', tif: 'gtc' } });
+  if (n % 5 === 0) events.push({ domain: 'mersennet_orders', kind: 'order_submitted', data: { owner: RESTER, market_id: '0x2', order_id: hex(1_000_000 + n), price: hex(500 + n), size: '0x3', filled: '0x0', remaining: '0x3', side: 'sell', tif: 'gtc' } });
+  if (n >= 4 && (n - 4) % 5 === 0 && branch !== 'D') events.push({ domain: 'mersennet_orders', kind: 'order_cancelled', data: { owner: RESTER, market_id: '0x2', order_id: hex(1_000_000 + n - 4) } });
   if (n % 7 === 0) events.push({ domain: 'mersennet_orders', kind: 'order_cancelled', data: { owner: VAULT, market_id: '0x1', order_id: hex(n) } });
   const b = {
     number: hex(n), hash: h(`block ${n} ${branch}`), parentHash, timestamp: hex(BASE_TS + 2 * n),
@@ -85,6 +91,22 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// The orders block mode must hold: placed in blocks >= from, the vault's left
+// out, cancels applied wherever they are on the chain.
+function expectedOrders(from) {
+  const out = new Map();
+  for (let n = 0; n < chain.length; n++) {
+    for (const ev of chain[n].domainEvents || []) {
+      const d = ev.data;
+      if (d.owner === VAULT) continue;
+      const id = d.order_id == null ? `${n}:${chain[n].domainEvents.indexOf(ev)}` : BigInt(d.order_id).toString();
+      if (ev.kind === 'order_submitted' && n >= from) out.set(id, { n, owner: d.owner, status: BigInt(d.remaining) === 0n ? 'filled' : 'open' });
+      if (ev.kind === 'order_cancelled' && out.get(id)?.status === 'open') out.get(id).status = 'cancelled';
+    }
+  }
+  return [...out].map(([id, o]) => [id, o.n, o.owner, o.status].join('|')).sort();
+}
+
 // The chain's fills of blocks >= from, as the rows block mode must hold.
 function expectedRows(from) {
   const out = [];
@@ -126,6 +148,13 @@ test('trades from blocks follow the node across branch switches', async (t) => {
     `SELECT block_number, extract(epoch FROM block_timestamp)::bigint AS ts, market_id, taker, maker, side, price::text, size::text
        FROM trades WHERE block_number >= $1`, [from]))
     .map((r) => [r.block_number, r.ts, r.market_id, r.taker, r.maker, r.side, r.price, r.size].join('|')).sort();
+  const ordersFrom = async (from) => (await q(
+    'SELECT order_id, block_number, owner, status FROM orders_history WHERE block_number >= $1', [from]))
+    .map((r) => [r.order_id, r.block_number, r.owner, r.status].join('|')).sort();
+  const sameAsChain = async (from, msg) => {
+    assert.deepStrictEqual(await rowsFrom(from), expectedRows(from), msg);
+    assert.deepStrictEqual(await ordersFrom(from), expectedOrders(from), `${msg || 'orders'}: orders_history`);
+  };
   const hashesMatch = async () => {
     const rows = await q('SELECT number::int AS n, hash, parent_hash FROM trade_blocks ORDER BY number');
     for (const r of rows) {
@@ -198,7 +227,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
   // The node is a little ahead of the push cursor when block mode starts.
   build(116, 118, 'A');
   await ix.blockCycle();
-  assert.deepStrictEqual(await rowsFrom(S), expectedRows(S), 'blocks >= S: exactly the chain, block times');
+  await sameAsChain(S, 'blocks >= S: exactly the chain, block times');
   assert.strictEqual(await hashesMatch(), S - 1, 'hashes from the anchor S-1');
   // Below S: every fill of a block < S exactly once (plus the kept duplicate and orphan).
   const below = await q(`SELECT market_id, taker, maker, price::text, size::text FROM trades WHERE block_number < $1`, [S]);
@@ -225,7 +254,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
   await t.test('2. Following the head', async (t) => {
     build(119, 140, 'A', undefined, (n) => (n === 130 ? { tag: 'A130', account: addr('lp'), amount: 5n * 10n ** 18n } : null));
     await ix.blockCycle();
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S));
+    await sameAsChain(S);
     await hashesMatch();
     await ix.indexVault();
     assert.deepStrictEqual(await q('SELECT block_number::int AS n, tx_hash FROM vault_deposits'), [{ n: 130, tx_hash: h('vault tx A130') }]);
@@ -236,7 +265,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
     // Block 140 of B: other fills, one with a price no other block has.
     build(140, 140, 'B', (n) => [tradeOf(n, 'B', 0), { ...tradeOf(n, 'B', 1), price: hex(999999) }]);
     await ix.blockCycle();
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S), 'one-block replacement');
+    await sameAsChain(S, 'one-block replacement');
     await hashesMatch();
     await ix.aggregateCandles();
     assert.strictEqual((await q("SELECT count(*)::int AS c FROM candles WHERE high = 999999 AND resolution = '1m'"))[0].c, 1);
@@ -252,7 +281,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
       return Array.from({ length: (n + 1) % 3 }, (_, i) => tradeOf(n, 'C', i));
     }, (n) => (n === 136 ? { tag: 'A130', account: addr('lp'), amount: 5n * 10n ** 18n } : null));
     await ix.blockCycle();
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S), 'switch 26 blocks deep (batch 8)');
+    await sameAsChain(S, 'switch 26 blocks deep (batch 8)');
     await hashesMatch();
     await noDuplicates();
     await orderMatches(S);
@@ -276,7 +305,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
   await t.test('6. A shorter branch that parts below the node\'s head', async (t) => {
     build(144, 147, 'D'); // head 147 < our tip 150
     await ix.blockCycle();
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S), 'shorter branch');
+    await sameAsChain(S, 'shorter branch');
     await hashesMatch();
   });
   await t.test('7. The node switches branch in the middle of a batch', async (t) => {
@@ -284,7 +313,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
     afterServe = (n) => { if (n === 152) { afterServe = null; build(150, 172, 'E'); } };
     await ix.blockCycle(); // commits what links, stops at the switch
     await ix.blockCycle(); // finds the fork, rewinds, ingests E
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S), 'switch between two requests');
+    await sameAsChain(S, 'switch between two requests');
     await hashesMatch();
     await noDuplicates();
   });
@@ -300,7 +329,7 @@ test('trades from blocks follow the node across branch switches', async (t) => {
     build(173, 175, 'E');
     await ix.blockCycle();
     assert.strictEqual(ix.blockIngestor.status().halted, null, 'resumes on the right chain');
-    assert.deepStrictEqual(await rowsFrom(S), expectedRows(S));
+    await sameAsChain(S);
     await hashesMatch();
     await orderMatches(S);
   });
