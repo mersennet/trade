@@ -65,8 +65,10 @@ export default function ApiPage() {
           Market data is served over REST/WebSocket, but <span className="text-foreground">orders are signed
           transactions</span> to the on-chain CLOB precompile: the API rejects unsigned order submission
           with <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">SIGNED_ORDER_REQUIRED</code>.
-          The TypeScript SDK (<code className="bg-surface-2 px-1 py-0.5 rounded font-mono">@mersennet/sdk</code>)
-          is not yet published to npm. Build it from the monorepo&apos;s <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">sdk-ts/</code> package.
+          SDKs wrap this for you: TypeScript <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">npm install @mersennet/sdk</code>,
+          Python <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">pip install mersennet-sdk</code>, and Go
+          (<code className="bg-surface-2 px-1 py-0.5 rounded font-mono">github.com/mersennet/sdk-go</code>); guides at{' '}
+          <a href="https://docs.mersennet.com" target="_blank" rel="noopener" className="text-primary hover:underline">docs.mersennet.com</a>.
         </p>
         <pre className="bg-surface-2 rounded-lg p-4 text-xs text-foreground overflow-x-auto font-mono">
 {`// Place an order: signed tx to the CLOB precompile (ethers v6)
