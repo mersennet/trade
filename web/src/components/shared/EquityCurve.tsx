@@ -49,14 +49,12 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
         priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
       });
 
-      const deduped = data.reduce<{ time: number; value: number }[]>((acc, d) => {
-        if (acc.length === 0 || acc[acc.length - 1].time !== d.time) acc.push(d);
-        else acc[acc.length - 1] = d;
-        return acc;
-      }, []);
+      const { points, bucket } = evenTimeSeries(data);
+      // Minutes and hours on the axis only when the whole curve spans less than a few days.
+      c.applyOptions({ timeScale: { timeVisible: bucket < 86400, secondsVisible: false } });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      series.setData(deduped as any);
+      series.setData(points as any);
       c.timeScale().fitContent();
 
       ro = new ResizeObserver(() => {
@@ -88,4 +86,31 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
   // The chart's height is held from the first paint: the canvas arrives after a
   // dynamic import and would otherwise push what is below it down.
   return <div ref={containerRef} className="w-full" style={{ height }} />;
+}
+
+/**
+ * lightweight-charts spaces points evenly by index, not by time, so a burst of
+ * trades on one day took several tick positions that all read "8" (8 Oct) on
+ * the portfolio chart. One point per time bucket (a day; an hour or a minute
+ * for short curves), carrying the last value through quiet buckets, makes the
+ * spacing follow time and every axis label distinct. At most ~600 points.
+ */
+export function evenTimeSeries(data: { time: number; value: number }[]): { points: { time: number; value: number }[]; bucket: number } {
+  const sorted = [...data].sort((a, b) => a.time - b.time);
+  if (sorted.length < 2) return { points: sorted, bucket: 86400 };
+  const span = sorted[sorted.length - 1].time - sorted[0].time;
+  let bucket = span > 3 * 86400 ? 86400 : span > 6 * 3600 ? 3600 : 60;
+  while (span / bucket > 600) bucket *= 2;
+  const last = new Map<number, number>();
+  for (const d of sorted) last.set(d.time - (d.time % bucket), d.value); // the bucket's closing value
+  const first = sorted[0].time - (sorted[0].time % bucket);
+  const end = sorted[sorted.length - 1].time - (sorted[sorted.length - 1].time % bucket);
+  const points: { time: number; value: number }[] = [];
+  let value = sorted[0].value;
+  for (let t = first; t <= end; t += bucket) {
+    if (last.has(t)) value = last.get(t)!;
+    points.push({ time: t, value });
+  }
+  if (points.length < 2) return { points: sorted.filter((d, i, a) => i === 0 || d.time !== a[i - 1].time), bucket: 60 };
+  return { points, bucket };
 }
