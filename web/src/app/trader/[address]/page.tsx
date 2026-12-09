@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { api, type TraderProfile, type TraderStatRow, type Trade } from '@/lib/api';
 import EquityCurve from '@/components/shared/EquityCurve';
+import { buildEquityCurve } from '@/lib/pnl';
 import { formatNumber, shortenAddress, cn } from '@/lib/utils';
 
 type Period = '24h' | '7d' | '30d' | 'all';
@@ -43,18 +44,6 @@ function readStats(stats: Record<string, TraderStatRow>, period: Period) {
   };
 }
 
-// Recent-trade-flow chart is an approximate cumulative-notional sketch, NOT
-// realized PnL — it is labelled as a preview in the UI.
-function buildFlowCurve(trades: Trade[]) {
-  if (trades.length < 2) return [] as { time: number; value: number }[];
-  const sorted = [...trades].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-  let cum = 0;
-  return sorted.map((t) => {
-    cum += (t.side === 'buy' ? 1 : -1) * t.price * t.size;
-    return { time: Math.floor(new Date(t.time).getTime() / 1000), value: cum };
-  });
-}
-
 export default function TraderProfilePage() {
   const params = useParams();
   const router = useRouter();
@@ -74,7 +63,9 @@ export default function TraderProfilePage() {
 
   const trades = profile?.recentTrades ?? [];
   const stats = readStats(profile?.stats ?? {}, period);
-  const flowCurve = buildFlowCurve(trades);
+  // Realized cash-flow PnL from the indexed fills: the same curve as the portfolio and analytics pages,
+  // so its last value agrees with the total shown beside it (the old signed-notional sketch did not).
+  const pnlCurve = buildEquityCurve(trades);
 
   return (
     <div className="page-shell space-y-6">
@@ -124,15 +115,14 @@ export default function TraderProfilePage() {
           <div className="bg-surface border border-border rounded-xl p-4">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Trade Flow</h3>
-                <span className="px-1.5 py-0.5 bg-yellow/10 text-yellow rounded text-[9px] font-semibold uppercase tracking-wider">Preview · estimated</span>
+                <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Trading Performance</h3>
               </div>
               <span className={cn('text-sm font-mono font-semibold', stats.totalPnl >= 0 ? 'text-green' : 'text-red')}>
                 {stats.totalPnl >= 0 ? '+' : ''}{formatNumber(stats.totalPnl)} MRSN
               </span>
             </div>
-            <EquityCurve data={flowCurve} height={250} />
-            <p className="text-[10px] text-dim mt-2">Cumulative signed notional of recent fills, a directional sketch, not realized PnL.</p>
+            <EquityCurve data={pnlCurve} height={250} />
+            <p className="text-[10px] text-dim mt-2">Realized cash-flow PnL of the indexed fills, in MRSN.</p>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -141,10 +131,10 @@ export default function TraderProfilePage() {
               { label: 'Win Rate', value: `${stats.winRate.toFixed(1)}%`, color: stats.winRate >= 50 ? 'text-green' : 'text-red' },
               { label: 'Total Volume', value: `${formatNumber(stats.totalVolume)} MRSN`, color: 'text-foreground' },
               { label: 'Avg Trade Size', value: `${formatNumber(stats.avgSize)} MRSN`, color: 'text-foreground' },
-              { label: 'Best Trade', value: `${formatNumber(stats.bestTrade)} MRSN`, color: 'text-green' },
-              { label: 'Worst Trade', value: `${formatNumber(stats.worstTrade)} MRSN`, color: 'text-red' },
+              { label: 'Best Trade', value: `${stats.bestTrade > 0 ? '+' : ''}${formatNumber(stats.bestTrade)} MRSN`, color: stats.bestTrade >= 0 ? 'text-green' : 'text-red' },
+              { label: 'Worst Trade', value: `${stats.worstTrade > 0 ? '+' : ''}${formatNumber(stats.worstTrade)} MRSN`, color: stats.worstTrade >= 0 ? 'text-green' : 'text-red' },
               { label: 'Total P&L', value: `${stats.totalPnl >= 0 ? '+' : ''}${formatNumber(stats.totalPnl)} MRSN`, color: stats.totalPnl >= 0 ? 'text-green' : 'text-red' },
-              { label: 'Best / worst trade', value: stats.profitFactor !== null ? stats.profitFactor.toFixed(2) : '-', color: 'text-foreground' },
+              { label: 'Best / worst trade', value: stats.profitFactor !== null ? `${stats.profitFactor.toFixed(2)}x` : 'no losing trade', color: 'text-foreground' },
             ].map((item) => (
               <div key={item.label} className="bg-surface border border-border rounded-xl p-3">
                 <p className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1">{item.label}</p>
