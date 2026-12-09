@@ -24,8 +24,8 @@ const PAYERS: { key: RevenuePayer; label: string; color: string; note: string }[
 ];
 
 const mrsn = (n: number, d = 2) => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: n !== 0 && Math.abs(n) < 10 ? Math.min(d, 2) : 0 });
-const usd = (n: number | null) => (n == null ? '—' : '$' + n.toLocaleString('en-US', { maximumFractionDigits: n >= 100 ? 0 : 2 }));
-const pct = (now: number, before: number) => (before > 0 ? `${now >= before ? '+' : '−'}${Math.abs(((now - before) / before) * 100).toFixed(0)}%` : now > 0 ? 'new' : '—');
+const usd = (n: number | null) => (n == null ? '-' : '$' + n.toLocaleString('en-US', { maximumFractionDigits: n >= 100 ? 0 : 2 }));
+const pct = (now: number, before: number) => (before > 0 ? `${now >= before ? '+' : '−'}${Math.abs(((now - before) / before) * 100).toFixed(0)}%` : now > 0 ? 'new' : '-');
 const signed = (n: number) => `${n >= 0 ? '+' : '−'}${mrsn(Math.abs(n))}`;
 
 function DailyChart({ data, events }: { data: RevenueReport['daily']; events: RevenueReport['events'] }) {
@@ -159,7 +159,7 @@ export default function RevenuePage() {
               <div className="bg-surface border border-border rounded-xl p-4">
                 <p className="text-[11px] text-dim uppercase tracking-wider">Protocol revenue</p>
                 <p className="mt-1 text-2xl font-mono font-semibold text-green">{mrsn(w.treasuryMrsn)} <span className="text-sm text-dim font-normal">MRSN</span></p>
-                <p className="text-xs text-dim font-mono">≈ {usd(w.treasuryUsd)} at ${data.mrsnUsd?.toFixed(2) ?? '—'}</p>
+                <p className="text-xs text-dim font-mono">≈ {usd(w.treasuryUsd)} at ${data.mrsnUsd?.toFixed(2) ?? '-'}</p>
               </div>
               <div className="bg-surface border border-border rounded-xl p-4">
                 <p className="text-[11px] text-dim uppercase tracking-wider">Network fees</p>
@@ -176,8 +176,8 @@ export default function RevenuePage() {
               </div>
               <div className="bg-surface border border-border rounded-xl p-4">
                 <p className="text-[11px] text-dim uppercase tracking-wider">Insurance fund</p>
-                <p className="mt-1 text-2xl font-mono font-semibold">{data.insurance ? mrsn(data.insurance.fundMrsn, 0) : '—'}</p>
-                <p className="text-xs text-dim">Liquidation fees land here · bad debt {data.insurance ? mrsn(data.insurance.badDebtMrsn, 0) : '—'}</p>
+                <p className="mt-1 text-2xl font-mono font-semibold">{data.insurance ? mrsn(data.insurance.fundMrsn, 0) : '-'}</p>
+                <p className="text-xs text-dim">Liquidation fees land here · bad debt {data.insurance ? mrsn(data.insurance.badDebtMrsn, 0) : '-'}</p>
               </div>
             </div>
           )}
@@ -272,7 +272,7 @@ export default function RevenuePage() {
 
           {rec && (
             <p className={cn('text-[11px]', recOk ? 'text-dim' : 'text-yellow')}>
-              {recOk ? 'Checked:' : 'Does not reconcile:'} the treasury ({shortenAddress(data.treasury, 6)}) holds {rec.treasuryBalanceMrsn != null ? mrsn(rec.treasuryBalanceMrsn, 4) : '—'} MRSN;
+              {recOk ? 'Checked:' : 'Does not reconcile:'} the treasury ({shortenAddress(data.treasury, 6)}) holds {rec.treasuryBalanceMrsn != null ? mrsn(rec.treasuryBalanceMrsn, 4) : '-'} MRSN;
               fees at the {data.baseFeeGwei} gwei floor give {mrsn(rec.computedMrsn, 4)}.
               {!recOk && ' The base fee rose above its floor or the treasury moved funds: the figures above undercount.'}
             </p>

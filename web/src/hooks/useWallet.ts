@@ -214,7 +214,7 @@ export function useWallet() {
   const connectWithEmail = useCallback(async (_email: string) => {
     // Clean up any key minted by the old broken implementation.
     if (typeof window !== 'undefined') localStorage.removeItem('pt_embedded_wallet');
-    throw new Error('Email login is coming soon — please connect a browser wallet for now.');
+    throw new Error('Email login is coming soon. Please connect a browser wallet for now.');
   }, []);
 
   // Restore a persisted session on page load. WalletConnect sessions are kept

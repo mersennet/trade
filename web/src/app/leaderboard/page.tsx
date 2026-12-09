@@ -125,7 +125,7 @@ export default function LeaderboardPage() {
                 ))}
               </ol>
             ) : (
-              <p className="text-[12px] text-dim mt-0.5">Nobody has traded yet this week — the first trade takes the lead. <Link href="/trade" className="text-primary hover:underline">Trade →</Link></p>
+              <p className="text-[12px] text-dim mt-0.5">Nobody has traded yet this week: the first trade takes the lead. <Link href="/trade" className="text-primary hover:underline">Trade →</Link></p>
             )}
           </div>
           {sprint.lastWinners.length > 0 && (

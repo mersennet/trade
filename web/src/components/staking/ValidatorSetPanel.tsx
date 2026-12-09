@@ -217,7 +217,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                           title="Whole wallet balance minus a little gas"
                           onClick={() => {
                             const m = maxSpendable(balance);
-                            if (!m || m === '0') { toast('No MRSN in this wallet to bond — claim from the faucet first', 'error'); return; }
+                            if (!m || m === '0') { toast('No MRSN in this wallet to bond. Claim from the faucet first', 'error'); return; }
                             setTopUp({ ...topUp, [v.identity]: m });
                           }}
                           className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/10"
@@ -230,7 +230,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                           // The bond is taken from the wallet balance after gas: refuse
                           // before the wallet popup instead of letting the transaction fail.
                           if (overBalance) {
-                            toast(`You have ${balance!.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet — enter at most ${Math.max(0, Math.floor(balance! - 0.001)).toLocaleString()} (the faucet gives 1,001 an hour)`, 'error');
+                            toast(`You have ${balance!.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet. Enter at most ${Math.max(0, Math.floor(balance! - 0.001)).toLocaleString()} (the faucet gives 1,001 an hour)`, 'error');
                             return;
                           }
                           act('top', () => addSelfStake(provider, v.identity, String(amt)), `Added ${amt.toLocaleString()} MRSN to the self-stake of ${shortenAddress(v.identity)}`);
@@ -247,7 +247,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
               <div className="border border-border rounded-lg p-3">
                 <p className="text-[10px] font-semibold text-foreground uppercase tracking-wider mb-2">Delegate to this node</p>
                 <p className="text-[12px] text-dim leading-relaxed">
-                  Any wallet — this one included — delegates from the staking table {ownNodesSlot ? 'below' : 'above'}: in the row marked <span className="text-primary">your node</span>, enter an amount and press <span className="text-foreground">Delegate</span>. Delegators earn your block rewards minus the {v.commissionBps / 100}% commission; delegated stake counts toward your rank.
+                  Any wallet (this one included) delegates from the staking table {ownNodesSlot ? 'below' : 'above'}: in the row marked <span className="text-primary">your node</span>, enter an amount and press <span className="text-foreground">Delegate</span>. Delegators earn your block rewards minus the {v.commissionBps / 100}% commission; delegated stake counts toward your rank.
                 </p>
                 <button onClick={() => scrollToDelegateRow(v.identity)} className="mt-2 text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline">Go to the row {ownNodesSlot ? '↓' : '↑'}</button>
               </div>
@@ -280,7 +280,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
   ) : null;
   // Actual − estimate for a completed upgrade: "+2 min 14 s", "−40 s", "on time".
   const fmtDelta = (sec: number | null) => {
-    if (sec == null || !Number.isFinite(sec)) return '—';
+    if (sec == null || !Number.isFinite(sec)) return '-';
     const a = Math.abs(sec);
     if (a < 5) return 'on time';
     const sign = sec > 0 ? '+' : '−';
@@ -415,24 +415,24 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                     </span>
                   )}
                 </label>
-                <label className="text-[10px] text-dim uppercase tracking-wider" title="Basis points: 100 bps = 1% of your delegators' rewards">Commission <span className="normal-case tracking-normal">(bps · {commission && Number.isFinite(Number(commission)) ? `${(Number(commission) / 100).toFixed(2)}%` : '—'})</span>
+                <label className="text-[10px] text-dim uppercase tracking-wider" title="Basis points: 100 bps = 1% of your delegators' rewards">Commission <span className="normal-case tracking-normal">(bps · {commission && Number.isFinite(Number(commission)) ? `${(Number(commission) / 100).toFixed(2)}%` : '-'})</span>
                   <input value={commission} onChange={(e) => setCommission(e.target.value)} inputMode="numeric" className="mt-1 w-full bg-surface-2 border border-border rounded-lg px-2 py-2 text-[12px] font-mono text-foreground" />
                 </label>
                 <button
                   disabled={!!busy || activationPending}
                   onClick={() => {
                     const node = candidates.find((n) => n.identity === selected);
-                    if (!node?.registration_proof) { toast('This node has no registration proof yet — restart it on the latest build', 'error'); return; }
+                    if (!node?.registration_proof) { toast('This node has no registration proof yet. Restart it on the latest build', 'error'); return; }
                     if (Number(stake) < minStake) { toast(`Self-stake must be at least ${minStake} MRSN`, 'error'); return; }
                     // The precompile pulls the bond from the balance after gas: bonding your whole balance fails.
                     if (balance !== null && balance < Number(stake) + 0.001) {
                       toast(balance < minStake + 0.001
                         ? `You need ${minStake.toLocaleString()} MRSN plus a little gas; you have ${balance.toFixed(3)}. Claim from the faucet, then register.`
-                        : `Bonding ${Number(stake).toLocaleString()} MRSN leaves nothing for gas — bond a little less than your ${balance.toFixed(3)} MRSN balance.`, 'error');
+                        : `Bonding ${Number(stake).toLocaleString()} MRSN leaves nothing for gas. Bond a little less than your ${balance.toFixed(3)} MRSN balance.`, 'error');
                       return;
                     }
                     const proof = node.registration_proof;
-                    act('register', () => registerValidator(provider, node.identity, stake, Number(commission) || 0, proof), 'Registered — active from the next epoch');
+                    act('register', () => registerValidator(provider, node.identity, stake, Number(commission) || 0, proof), 'Registered: active from the next epoch');
                   }}
                   className="premium-gradient px-4 py-2 text-[10px] font-extrabold uppercase tracking-[0.14em] disabled:opacity-50 md:col-span-4"
                 >{activationPending ? `Registration opens at block ${view?.params.activationHeight.toLocaleString()}` : busy === 'register' ? 'Registering…' : `Bond ${Number(stake || 0).toLocaleString()} MRSN & register`}</button>
@@ -476,7 +476,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                 const b = builds.byId[v.identity.toLowerCase()];
                 return (
                   <tr key={v.identity} className={cn('border-b border-border last:border-0', own && 'bg-primary/5', !inSet && 'opacity-50')}>
-                    <td className="py-1.5 pr-3 font-mono text-dim" title={inSet ? 'In the active set: proposes and votes this epoch' : 'Not in the active set this epoch'}>{i < (view?.params.maxValidators ?? 12) ? `#${i + 1}` : '—'}</td>
+                    <td className="py-1.5 pr-3 font-mono text-dim" title={inSet ? 'In the active set: proposes and votes this epoch' : 'Not in the active set this epoch'}>{i < (view?.params.maxValidators ?? 12) ? `#${i + 1}` : '-'}</td>
                     <td className="py-1.5 pr-3 font-mono text-foreground">
                       {shortenAddress(v.identity)}
                       {(own || v.genesis) && (
@@ -491,7 +491,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                     <td className="py-1.5 pr-3 text-right font-mono">{fmtDelegated(v.delegated)}</td>
                     <td className={cn('py-1.5 pr-3 text-right font-mono', v.missedSlots > 0 && v.proposedSlots === 0 ? 'text-down' : '')} title={`Leader slots this epoch: blocks the node proposed vs. slots it missed. Missing more than 20% of at least 5 slots jails the node for the next epoch. All-time: ${v.totalProposed.toLocaleString()} blocks proposed since it registered.`}>{v.proposedSlots} proposed<span className="text-dim"> · {v.missedSlots} missed</span><div className="text-[10px] text-dim font-normal">{v.totalProposed.toLocaleString()} all-time</div></td>
                     <td className="py-1.5 pr-3 font-mono" title={b?.version || 'The node has not answered a build query yet'}>
-                      {!b?.build && <span className="text-dim">—</span>}
+                      {!b?.build && <span className="text-dim">-</span>}
                       {b?.build && !b.outdated && <span className="text-dim">{b.build}</span>}
                       {b?.build && b.outdated && <UpgradeBadge build={b.build} latest={builds.latest} />}
                     </td>
@@ -504,10 +504,10 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
               <tfoot>
                 <tr className="border-t-2 border-border bg-surface-2/40 text-[12px]">
                   <td className="py-1.5 pr-3" />
-                  <td className="py-1.5 pr-3 font-semibold text-foreground" colSpan={2}>Grand total <span className="text-dim font-normal">· {view ? sorted.length : '—'} registered</span></td>
-                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total staked (MRSN)">{view ? fmtMrsn(sorted.reduce((a, x) => (BigInt(a) + BigInt(x.selfStake)).toString(), '0')) : '—'}<div className="text-[10px] text-dim font-normal">staked (MRSN)</div></td>
-                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total delegated (MRSN)">{view ? fmtDelegated(sorted.reduce((a, x) => (BigInt(a) + BigInt(x.delegated)).toString(), '0')) : '—'}<div className="text-[10px] text-dim font-normal">delegated (MRSN)</div></td>
-                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total of leader slots this epoch across the registered validators (the proposed count is the number of blocks in the epoch so far) and of blocks proposed all-time since each registered">{view ? sorted.reduce((a, x) => a + x.proposedSlots, 0).toLocaleString() : '—'} proposed<span className="text-dim font-normal"> · {view ? sorted.reduce((a, x) => a + x.missedSlots, 0).toLocaleString() : '—'} missed</span><div className="text-[10px] text-dim font-normal">this epoch · {view ? sorted.reduce((a, x) => a + (x.totalProposed || 0), 0).toLocaleString() : '—'} all-time</div></td>
+                  <td className="py-1.5 pr-3 font-semibold text-foreground" colSpan={2}>Grand total <span className="text-dim font-normal">· {view ? sorted.length : '-'} registered</span></td>
+                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total staked (MRSN)">{view ? fmtMrsn(sorted.reduce((a, x) => (BigInt(a) + BigInt(x.selfStake)).toString(), '0')) : '-'}<div className="text-[10px] text-dim font-normal">staked (MRSN)</div></td>
+                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total delegated (MRSN)">{view ? fmtDelegated(sorted.reduce((a, x) => (BigInt(a) + BigInt(x.delegated)).toString(), '0')) : '-'}<div className="text-[10px] text-dim font-normal">delegated (MRSN)</div></td>
+                  <td className="py-1.5 pr-3 text-right font-mono font-semibold" title="Grand total of leader slots this epoch across the registered validators (the proposed count is the number of blocks in the epoch so far) and of blocks proposed all-time since each registered">{view ? sorted.reduce((a, x) => a + x.proposedSlots, 0).toLocaleString() : '-'} proposed<span className="text-dim font-normal"> · {view ? sorted.reduce((a, x) => a + x.missedSlots, 0).toLocaleString() : '-'} missed</span><div className="text-[10px] text-dim font-normal">this epoch · {view ? sorted.reduce((a, x) => a + (x.totalProposed || 0), 0).toLocaleString() : '-'} all-time</div></td>
                   <td className="py-1.5 pr-3" colSpan={2} />
                 </tr>
               </tfoot>

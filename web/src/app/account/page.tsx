@@ -154,10 +154,10 @@ function Account() {
               <div key={p.key} className="grid grid-cols-2 md:grid-cols-[150px_150px_130px_1fr_110px] gap-x-4 gap-y-1 px-5 py-3.5 items-center" data-testid={`account-${p.key}`}>
                 <span className="text-sm text-foreground font-medium">{p.label}</span>
                 <span className={cn('text-right font-mono tabular-nums text-sm font-semibold', tone(p.mrsn))}>
-                  {p.mrsn != null ? signed(p.mrsn) : '—'}
+                  {p.mrsn != null ? signed(p.mrsn) : '-'}
                 </span>
                 <span className="hidden md:block text-right font-mono tabular-nums text-sm text-dim">
-                  {p.usd != null ? signedUsd(p.usd) : '—'}
+                  {p.usd != null ? signedUsd(p.usd) : '-'}
                 </span>
                 <span className="col-span-2 md:col-span-1 text-xs text-dim leading-relaxed">
                   {p.error ? 'Could not be read just now.' : howCounted(p)}

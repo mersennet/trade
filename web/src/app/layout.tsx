@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     default: 'Mersennet Trade: Perpetuals on the Native On-Chain Order Book',
     template: '%s · Mersennet Trade',
   },
-  description: 'Trade perpetuals — MRSN, BTC, ETH, SOL and more — on Mersennet, the zero-knowledge L1 with a native on-chain order book and permissionless market listing. Atomic matching, testnet MRSN from the faucet.',
+  description: 'Trade perpetuals (MRSN, BTC, ETH, SOL and more) on Mersennet, the zero-knowledge L1 with a native on-chain order book and permissionless market listing. Atomic matching, testnet MRSN from the faucet.',
   applicationName: 'Mersennet Trade',
   keywords: ['Mersennet', 'MRSN', 'perpetuals', 'perps', 'DEX', 'DeFi', 'on-chain', 'derivatives', 'zero-knowledge', 'CLOB'],
   authors: [{ name: 'Mersennet' }],

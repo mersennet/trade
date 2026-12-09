@@ -102,7 +102,7 @@ export default function SpotPage() {
         <div className="text-[12px] leading-relaxed">
           <span className="text-yellow font-semibold">Preview &middot; Not yet on-chain.</span>{' '}
           <span className="text-foreground/80">
-            Spot orders are matched off-chain for UX testing — no tokens move from your wallet.
+            Spot orders are matched off-chain for UX testing: no tokens move from your wallet.
             On-chain perpetuals with real signed orders live on the{' '}
             <a href="/trade" className="text-primary hover:underline">trade terminal</a>.
           </span>
@@ -173,7 +173,7 @@ export default function SpotPage() {
           {orderbook && (orderbook.asks.length > 0 || orderbook.bids.length > 0) && (
             <div className="text-center py-1.5 border-y border-border/50 mb-2">
               <span className="text-sm font-bold text-foreground font-mono">
-                {orderbook.bids[0] ? formatPrice(orderbook.bids[0][0]) : '—'}
+                {orderbook.bids[0] ? formatPrice(orderbook.bids[0][0]) : '-'}
               </span>
             </div>
           )}

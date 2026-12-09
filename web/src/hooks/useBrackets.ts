@@ -132,8 +132,8 @@ export function useBrackets() {
           tif: 'Ioc',
           sessionKey: oneClickEnabled ? sessionKey || undefined : undefined,
         });
-        toast(`${label} triggered — closing ${closeSize} (market ${b.marketId})`, 'success');
-        useStore.getState().addNotification('fill', `${label} triggered`, `Closed ${closeSize} on market ${b.marketId} @ ${tickers[b.marketId]?.markPrice ?? '—'}`);
+        toast(`${label} triggered: closing ${closeSize} (market ${b.marketId})`, 'success');
+        useStore.getState().addNotification('fill', `${label} triggered`, `Closed ${closeSize} on market ${b.marketId} @ ${tickers[b.marketId]?.markPrice ?? '-'}`);
         removeBracket(b.id);
         return;
       } catch (e) {
@@ -149,10 +149,10 @@ export function useBrackets() {
     // persistent notification plus an error toast, not just a transient toast.
     removeBracket(b.id);
     const msg = lastErr?.message || 'unknown error';
-    toast(`${label} trigger FAILED after ${MAX_ATTEMPTS} attempts — your position is UNPROTECTED: ${msg}`, 'error');
+    toast(`${label} trigger FAILED after ${MAX_ATTEMPTS} attempts. Your position is UNPROTECTED: ${msg}`, 'error');
     useStore.getState().addNotification(
       'warning',
-      `${label} failed — position unprotected`,
+      `${label} failed: position unprotected`,
       `Market ${b.marketId}: the closing order could not be placed (${msg}). Re-add TP/SL from the positions table or close manually.`,
     );
   }

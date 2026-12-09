@@ -186,7 +186,7 @@ export default function AIAgentsPage() {
                   </div>
                   <div className="text-center">
                     <p className="text-[9px] text-dim uppercase tracking-wider">Win Rate</p>
-                    <p className="text-sm font-mono text-foreground">{perf ? perf.winRate.toFixed(1) + '%' : '—'}</p>
+                    <p className="text-sm font-mono text-foreground">{perf ? perf.winRate.toFixed(1) + '%' : '-'}</p>
                   </div>
                 </div>
 

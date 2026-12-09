@@ -14,7 +14,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
       <h1 className="text-lg font-semibold text-foreground">Something went wrong</h1>
       <p className="text-sm text-dim max-w-md">
         An unexpected error occurred rendering this page. Your funds and open
-        orders are unaffected — this is a display issue only.
+        orders are unaffected. This is a display issue only.
       </p>
       {error.digest && (
         <p className="text-[10px] font-mono text-dim">Error ID: {error.digest}</p>

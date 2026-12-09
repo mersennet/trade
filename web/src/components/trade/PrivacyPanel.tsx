@@ -77,7 +77,7 @@ export default function PrivacyPanel() {
     setViewingKey(vk);
     setSeedInput('');
     setShowSetup(false);
-    toast('Viewing key derived — kept in this session only', 'success');
+    toast('Viewing key derived (kept in this session only)', 'success');
   }, [seedInput, toast]);
 
   const forgetKey = useCallback(() => {
@@ -144,8 +144,8 @@ export default function PrivacyPanel() {
 
       {!privacyForkActive ? (
         <p className="text-[10.5px] text-dim leading-relaxed">
-          The shielded pool is anchored in every block today. Private trading — hidden
-          balances, salted order sides, encrypted intents — switches on at the privacy
+          The shielded pool is anchored in every block today. Private trading (hidden
+          balances, salted order sides, encrypted intents) switches on at the privacy
           hard fork. This panel activates automatically.
         </p>
       ) : (
@@ -211,7 +211,7 @@ export default function PrivacyPanel() {
               </label>
               {privateMode && (
                 <p className="text-[10px] text-primary/90">
-                  Orders route through the shielded intent lane — side salted, authorship hidden.
+                  Orders route through the shielded intent lane: side salted, authorship hidden.
                 </p>
               )}
 

@@ -63,14 +63,14 @@ export const ANNOUNCEMENTS: Announcement[] = [
     // Appears once the fleet runs the 30 Sep release (which arms block 2,127,600), until the switch.
     id: 'switch-2026-10-03',
     lead: 'Next protocol upgrade:',
-    text: '{eta:2127600} — the validator set grows from 12 to 50 slots, so every registered validator with the minimum self-stake produces blocks. Validators: upgrade to the 30 Sep release before that block.',
+    text: '{eta:2127600}: the validator set grows from 12 to 50 slots, so every registered validator with the minimum self-stake produces blocks. Validators: upgrade to the 30 Sep release before that block.',
     link: { href: 'https://explorer.mersennet.com/upgrades', label: 'Upgrade schedule' },
     showWhen: (p, armed) => !!p && armed.has(2127600) && p.height < 2127600,
   },
   {
     // After the 29 Sep switch: the two changes, past tense. Hides itself until then.
     id: 'fees-reasons-live-2026-09-29',
-    text: 'Live since block 1,969,200: a refused order now tells you why (on chain and in eth_call) and costs 20k gas instead of the whole limit; the base fee has a 1 gwei floor — a trade costs about 0.00007 MRSN, half of every block\'s fees fund the protocol treasury, a quarter pays the block proposer, a quarter is burned.',
+    text: 'Live since block 1,969,200: a refused order now tells you why (on chain and in eth_call) and costs 20k gas instead of the whole limit; the base fee has a 1 gwei floor. A trade costs about 0.00007 MRSN, half of every block\'s fees fund the protocol treasury, a quarter pays the block proposer, a quarter is burned.',
     link: { href: 'https://docs.mersennet.com/architecture/tokenomics/#transaction-fees', label: 'How fees work' },
     showWhen: (p) => !!p?.revertReasonsActive && !!p?.fees?.active,
   },
@@ -78,7 +78,7 @@ export const ANNOUNCEMENTS: Announcement[] = [
     // Until the 29 Sep switch.
     id: 'switch-2026-09-29',
     lead: 'Next protocol upgrade:',
-    text: '{eta:1969200} — refused orders return their reason and charge 20k gas instead of the whole limit, and the base fee gets a 1 gwei floor (about 0.00007 MRSN per trade; 50% treasury / 25% proposer / 25% burned). Validators: upgrade to release 9be4f83 before that block.',
+    text: '{eta:1969200}: refused orders return their reason and charge 20k gas instead of the whole limit, and the base fee gets a 1 gwei floor (about 0.00007 MRSN per trade; 50% treasury / 25% proposer / 25% burned). Validators: upgrade to release 9be4f83 before that block.',
     link: { href: 'https://explorer.mersennet.com/upgrades', label: 'Upgrade schedule' },
     showWhen: (p) => !!p && !!p.switches?.feeFloorHeight && !(p.fees?.active),
   },
@@ -92,13 +92,13 @@ export const ANNOUNCEMENTS: Announcement[] = [
   {
     // Between the two switches (Sat evening → Sun afternoon).
     id: 'ticks-live-2026-09-19',
-    text: 'One-click trading now runs on agent keys and MRSN, SOL and ARB trade on $0.01 ticks. Next upgrade {eta:1605600}: collateral becomes real MRSN with 10% initial / 5% maintenance margin — positions larger than 20× your collateral at that block are closed by the keeper.',
+    text: 'One-click trading now runs on agent keys and MRSN, SOL and ARB trade on $0.01 ticks. Next upgrade {eta:1605600}: collateral becomes real MRSN with 10% initial / 5% maintenance margin. Positions larger than 20× your collateral at that block are closed by the keeper.',
     link: { href: '/staking', label: 'See the schedule' },
     showWhen: (p) => !!p?.agentDelegationActive && !p?.settlementActive,
   },
   {
     id: 'switch-weekend-2026-09-18',
-    text: 'Two protocol switches this weekend — Sat 19 Sep ~19:00 UTC (block 1,569,600): agent keys for one-click trading and $0.01 ticks on MRSN, SOL, ARB. Sun 20 Sep ~16:00 UTC (block 1,605,600): collateral becomes real MRSN, realized PnL settles at every fill, 10% initial / 5% maintenance margin with liquidations. Deposits you make now carry over; a position larger than 20× your collateral at that block is closed by the keeper. Live countdown on the staking page.',
+    text: 'Two protocol switches this weekend. Sat 19 Sep ~19:00 UTC (block 1,569,600): agent keys for one-click trading and $0.01 ticks on MRSN, SOL, ARB. Sun 20 Sep ~16:00 UTC (block 1,605,600): collateral becomes real MRSN, realized PnL settles at every fill, 10% initial / 5% maintenance margin with liquidations. Deposits you make now carry over; a position larger than 20× your collateral at that block is closed by the keeper. Live countdown on the staking page.',
     link: { href: '/staking', label: 'See the schedule' },
     showWhen: (p) => !!p && !p.agentDelegationActive,
   },
@@ -110,17 +110,17 @@ export const ANNOUNCEMENTS: Announcement[] = [
   },
   {
     id: 'validators-open-2026-09',
-    text: 'The validator set is open — run a node in one command, bond 1,000 MRSN and produce blocks from the next epoch. Node operators earn 500 points a day.',
+    text: 'The validator set is open: run a node in one command, bond 1,000 MRSN and produce blocks from the next epoch. Node operators earn 500 points a day.',
     link: { href: 'https://docs.mersennet.com/validators/run-a-node/', label: 'Become a validator' },
   },
   {
     id: 'staking-live-2026-08',
-    text: 'Delegated staking is live — delegate MRSN to a validator and earn block rewards.',
+    text: 'Delegated staking is live: delegate MRSN to a validator and earn block rewards.',
     link: { href: '/staking', label: 'Stake now' },
   },
   {
     id: 'walletconnect-2026-08',
-    text: 'WalletConnect is live — trade from any mobile wallet by scanning a QR code.',
+    text: 'WalletConnect is live: trade from any mobile wallet by scanning a QR code.',
     link: { href: '/trade', label: 'Try it' },
   },
 ];

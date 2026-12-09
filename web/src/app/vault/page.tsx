@@ -116,14 +116,14 @@ export default function VaultPage() {
       </header>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatTile label="Vault NAV" value={chain ? `${formatNumber(chain.nav, 2)} MRSN` : '—'} hint="Free MRSN + collateral on the precompile + unrealized PnL at book mid" />
-        <StatTile label="Share price" value={chain ? `${chain.sharePrice.toFixed(6)} MRSN` : '—'} valueClass={chain && chain.sharePrice >= 1 ? 'text-green' : 'text-red'} hint="MRSN per mvMRSN share (starts at 1.000000)" />
+        <StatTile label="Vault NAV" value={chain ? `${formatNumber(chain.nav, 2)} MRSN` : '-'} hint="Free MRSN + collateral on the precompile + unrealized PnL at book mid" />
+        <StatTile label="Share price" value={chain ? `${chain.sharePrice.toFixed(6)} MRSN` : '-'} valueClass={chain && chain.sharePrice >= 1 ? 'text-green' : 'text-red'} hint="MRSN per mvMRSN share (starts at 1.000000)" />
         {indexed && indexed.return7d ? (
           <StatTile label="7-day return" value={formatPct(indexed.return7d)} valueClass={indexed.return7d >= 0 ? 'text-green' : 'text-red'} hint="Share-price change over the last 7 days, not annualised: on the testnet the maker trades against the network's own bots, so a yearly rate would mean nothing" />
         ) : (
-          <StatTile label="Since launch" value={chain ? formatPct((chain.sharePrice - 1) * 100) : '—'} valueClass={!chain || chain.sharePrice >= 1 ? 'text-green' : 'text-red'} hint="Share-price change since the vault opened (20 Sep). The 7-day return appears once the vault is a week old." />
+          <StatTile label="Since launch" value={chain ? formatPct((chain.sharePrice - 1) * 100) : '-'} valueClass={!chain || chain.sharePrice >= 1 ? 'text-green' : 'text-red'} hint="Share-price change since the vault opened (20 Sep). The 7-day return appears once the vault is a week old." />
         )}
-        <StatTile label="Depositors" value={chain ? String(chain.depositors) : '—'} hint={chain && chain.seedShares > 0 ? 'Including the protocol\'s seed deposit' : undefined} />
+        <StatTile label="Depositors" value={chain ? String(chain.depositors) : '-'} hint={chain && chain.seedShares > 0 ? 'Including the protocol\'s seed deposit' : undefined} />
       </div>
 
       {/* How the pool is deployed right now. Its space is held until the chain
@@ -172,8 +172,8 @@ export default function VaultPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <PosTile label="mvMRSN shares" value={formatNumber(chain.myShares, 4)} />
             <PosTile label="Value now" value={`${formatNumber(chain.myValue, 2)} MRSN`} />
-            <PosTile label="Share of vault" value={chain.totalShares > 0 ? `${((chain.myShares / chain.totalShares) * 100).toFixed(3)}%` : '—'} />
-            <PosTile label="LP points" value={user ? formatNumber(user.lpPoints ?? 0, 1) : '—'} valueClass="text-cyan" />
+            <PosTile label="Share of vault" value={chain.totalShares > 0 ? `${((chain.myShares / chain.totalShares) * 100).toFixed(3)}%` : '-'} />
+            <PosTile label="LP points" value={user ? formatNumber(user.lpPoints ?? 0, 1) : '-'} valueClass="text-cyan" />
           </div>
           {user && Array.isArray(user.history) && user.history.length > 0 && (
             <div className="border-t border-border pt-3 mt-3">
@@ -219,7 +219,7 @@ export default function VaultPage() {
                     // Wallet balance is wei; leave 0.01 MRSN for gas, two decimals.
                     const bal = Number(BigInt(walletBalanceWei || '0')) / 1e18;
                     const max = Math.max(0, Math.floor((bal - 0.01) * 100) / 100);
-                    if (max <= 0) { setError('No MRSN in this wallet to deposit — claim from the faucet first.'); return; }
+                    if (max <= 0) { setError('No MRSN in this wallet to deposit. Claim from the faucet first.'); return; }
                     setAmount(String(max));
                   }}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/10"
@@ -239,7 +239,7 @@ export default function VaultPage() {
           )}
           {!depositsOpen && info?.activeFromBlock && (
             <p className="text-[11px] text-yellow mt-2">
-              Deposits open at block {info.activeFromBlock.toLocaleString()} ({openEta ? `${openEta}` : `~${Math.round(blocksToOpen * 2.1 / 3600)} h`}) — the protocol switch that lets contracts hold their own order-book accounts. Until then the vault cannot take collateral.
+              Deposits open at block {info.activeFromBlock.toLocaleString()} ({openEta ? `${openEta}` : `~${Math.round(blocksToOpen * 2.1 / 3600)} h`}), the protocol switch that lets contracts hold their own order-book accounts. Until then the vault cannot take collateral.
             </p>
           )}
           {!isConnected && <p className="text-[11px] text-dim mt-2">Connect a wallet to deposit. Need MRSN? <a href="https://faucet.mersennet.com" className="text-primary hover:underline">Faucet</a>.</p>}
@@ -272,7 +272,7 @@ export default function VaultPage() {
       {error && <p className="text-[12px] text-red">{error}</p>}
 
       <div className="text-[11px] text-dim leading-relaxed">
-        <span className="text-foreground font-medium">How it works:</span> The vault is a contract on Mersennet (<a href={`${EXPLORER}/address/${MAKER_VAULT_ADDRESS}`} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">view on block explorer</a>). It holds the pool as collateral on the orders precompile in its own name and grants the market-maker key permission to place and cancel orders for it — never to withdraw. Shares are minted and burned at NAV, so fills the maker earns (or loses) show up in the share price. Testnet: the manager can pause deposits and cap the pool; MRSN has no monetary value here.
+        <span className="text-foreground font-medium">How it works:</span> The vault is a contract on Mersennet (<a href={`${EXPLORER}/address/${MAKER_VAULT_ADDRESS}`} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">view on block explorer</a>). It holds the pool as collateral on the orders precompile in its own name and grants the market-maker key permission to place and cancel orders for it, never to withdraw. Shares are minted and burned at NAV, so fills the maker earns (or loses) show up in the share price. Testnet: the manager can pause deposits and cap the pool; MRSN has no monetary value here.
       </div>
     </div>
   );

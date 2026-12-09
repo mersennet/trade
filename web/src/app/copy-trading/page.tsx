@@ -130,7 +130,7 @@ export default function CopyTradingPage() {
     };
 
     saveCopiedTrades([newCopied, ...copiedTrades]);
-    toast('Preview: copy trades are simulated — signed execution coming soon', 'info');
+    toast('Preview: copy trades are simulated. Signed execution coming soon', 'info');
   }, [address, copiedTrades, saveCopiedTrades, toast, markets]);
 
   useEffect(() => {
@@ -189,7 +189,7 @@ export default function CopyTradingPage() {
           <span className="text-yellow font-semibold">Preview &middot; Not yet on-chain.</span>{' '}
           <span className="text-foreground/80">
             Copy execution is a preview and does not place real orders yet. Followed traders&apos; fills are
-            mirrored as simulated entries only — no orders are submitted and no funds move. Signed on-chain
+            mirrored as simulated entries only: no orders are submitted and no funds move. Signed on-chain
             copy execution is coming soon.
           </span>
         </div>
@@ -504,7 +504,7 @@ function EditSettings({ settings, onSave, onCancel }: {
     <div className="mt-3 pt-3 border-t border-border/50 space-y-3">
       <div className="grid grid-cols-3 gap-3">
         <div>
-          <label className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1 block">Copy Ratio (0.1x–2x)</label>
+          <label className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1 block">Copy Ratio (0.1x-2x)</label>
           <input
             type="number"
             step="0.1"

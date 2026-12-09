@@ -21,14 +21,14 @@ export default function StatsPage() {
     return () => { alive = false; clearInterval(t); };
   }, []);
 
-  const n = (v: number | null | undefined, dp = 0) => (v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: dp }));
+  const n = (v: number | null | undefined, dp = 0) => (v == null ? '-' : v.toLocaleString('en-US', { maximumFractionDigits: dp }));
   // Millions read as "5.04M MRSN" so the tile never truncates; below that, full digits.
-  const mrsn = (v: number | null | undefined) => (v == null ? '—' : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M MRSN` : `${v.toLocaleString('en-US', { maximumFractionDigits: 0 })} MRSN`);
-  const pct = (v: number | null | undefined) => (v == null ? '—' : `${(v * 100).toFixed(2)}%`);
-  const usd = (v: number | null | undefined) => (v == null ? '—' : v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`);
+  const mrsn = (v: number | null | undefined) => (v == null ? '-' : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M MRSN` : `${v.toLocaleString('en-US', { maximumFractionDigits: 0 })} MRSN`);
+  const pct = (v: number | null | undefined) => (v == null ? '-' : `${(v * 100).toFixed(2)}%`);
+  const usd = (v: number | null | undefined) => (v == null ? '-' : v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`);
 
   const v = d?.network.validators;
-  const share = (x: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
+  const share = (x: number | null) => (x == null ? '-' : `${(x * 100).toFixed(1)}%`);
   const humanShare24h = d && d.trading.trades24h ? (d.trading.humanTrades24h ?? 0) / d.trading.trades24h : null;
 
   return (
@@ -45,7 +45,7 @@ export default function StatsPage() {
         </p>
       </header>
 
-      {err && !d && <p className="text-sm text-red">Could not load the numbers ({err}) — retrying.</p>}
+      {err && !d && <p className="text-sm text-red">Could not load the numbers ({err}). Retrying.</p>}
 
       {/* Adoption */}
       <Section title="People" sub="Wallets are addresses; the network's own bots (market maker, takers, liquidator) are excluded where the source can tell them apart.">
@@ -54,7 +54,7 @@ export default function StatsPage() {
         <Tile label="Active addresses · 24 h" value={n(d?.wallets.activeSenders24h)} lines={[['7 days', n(d?.wallets.activeSenders7d)], ['30 days', n(d?.wallets.activeSenders30d)]]} hint="bots included" />
         <Tile label="Maker vault depositors" value={n(d?.wallets.vaultDepositors)} hint="wallets holding vault shares" />
         <Tile label="Points holders" value={n(d?.wallets.pointsHolders)} lines={[['referrals', <Link key="referrals" href="/referrals" className="text-primary hover:underline">{n(d?.wallets.referrals)}</Link>]]} />
-        <Tile label="Telegram members" value={n(d?.community.telegramMembers)} lines={d?.community.github ? [['GitHub repos', n(d.community.github.repos)], ['GitHub stars', n(d.community.github.stars)]] : [['GitHub', '—']]} />
+        <Tile label="Telegram members" value={n(d?.community.telegramMembers)} lines={d?.community.github ? [['GitHub repos', n(d.community.github.repos)], ['GitHub stars', n(d.community.github.stars)]] : [['GitHub', '-']]} />
       </Section>
 
       {/* Trading */}
@@ -67,7 +67,7 @@ export default function StatsPage() {
         <Tile label="Trades · 7 d" value={n(d?.trading.trades7d)} lines={[['human', n(d?.trading.humanTrades7d)], ['volume', usd(d?.trading.volume7d)]]} />
         <Tile label="Trades · all time" value={n(d?.trading.tradesTotal)} lines={[['human', n(d?.trading.humanTradesTotal)], ['volume', usd(d?.trading.volumeTotal)]]} />
         <Tile label="Markets" value={n(d?.trading.markets)} hint="perpetuals on the native order book" />
-        <Tile label="Bot wallets" value={n(d?.wallets.botWallets)} hint="market maker, takers, liquidator — the network's own" />
+        <Tile label="Bot wallets" value={n(d?.wallets.botWallets)} hint="market maker, takers, liquidator (the network's own)" />
       </Section>
 
       {/* TVL */}
@@ -85,9 +85,9 @@ export default function StatsPage() {
           ['community-run', n(v.community)],
           ['epoch', `${n(v.epoch)} (every 60\u00a0m)`],
         ] : undefined} />
-        <Tile label="Node status" value={v ? `${n(v.active)} / ${n(v.registered)}` : '—'} unit="active" lines={v ? nodeStatusLines(v, d?.network) : undefined} />
+        <Tile label="Node status" value={v ? `${n(v.active)} / ${n(v.registered)}` : '-'} unit="active" lines={v ? nodeStatusLines(v, d?.network) : undefined} />
         <Tile label="Transactions" value={n(d?.network.tx24h)} unit="24 h" lines={[['since genesis', n(d?.network.txTotal)], ['contracts deployed', n(d?.network.contractsDeployed)]]} />
-        <Tile label="Block time" value={d?.network.blockTimeSec == null ? '—' : `${d.network.blockTimeSec.toFixed(2)} s`} lines={[['block height', n(d?.network.height)]]} />
+        <Tile label="Block time" value={d?.network.blockTimeSec == null ? '-' : `${d.network.blockTimeSec.toFixed(2)} s`} lines={[['block height', n(d?.network.height)]]} />
         <Tile label="Uptime · 24 h" value={pct(d?.network.uptime?.avg24h)} lines={[['public monitors', n(d?.network.uptime?.monitors)]]} />
       </Section>
 
@@ -111,7 +111,7 @@ type Validators = NonNullable<AdoptionStats['network']['validators']>;
 
 /** Every registered validator by state (benched ones are still in the active set), then nodes nobody registered. */
 function nodeStatusLines(v: Validators, net: AdoptionStats['network'] | undefined): [string, React.ReactNode][] {
-  const fmt = (x: number | null | undefined) => (x == null ? '—' : x.toLocaleString('en-US'));
+  const fmt = (x: number | null | undefined) => (x == null ? '-' : x.toLocaleString('en-US'));
   const st = v.statuses ?? {};
   const benched = v.benched ?? 0;
   const lines: [string, React.ReactNode][] = [

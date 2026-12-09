@@ -242,7 +242,7 @@ export async function startChase(params: ChaseParams): Promise<string> {
   try {
     const { bid, ask } = await bestPrices(params.marketId);
     const want = targetPrice(params.isBuy, bid, ask);
-    if (want === 0n) throw new Error('Empty book — nothing to chase. Place a plain limit order instead.');
+    if (want === 0n) throw new Error('Empty book: nothing to chase. Place a plain limit order instead.');
     await placeAt(state, want);
     state.params.onEvent?.({ kind: 'placed', price: Number(want) / priceScaleSync(state.params.marketId) });
   } catch (err) {

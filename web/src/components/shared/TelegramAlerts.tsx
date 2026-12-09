@@ -114,9 +114,9 @@ export default function TelegramAlerts({ kind, compact = false, className }: { k
       </div>
       <p className="text-[11px] text-dim mt-1.5 leading-relaxed">
         {{
-          operator: 'A message when your validator misses slots, is benched or jailed, falls behind the chain, goes silent, runs an outdated build — and 24 h / 6 h / 1 h before every protocol switch.',
+          operator: 'A message when your validator misses slots, is benched or jailed, falls behind the chain, goes silent, runs an outdated build, and 24 h / 6 h / 1 h before every protocol switch.',
           trader: 'A message when a position gets within 1.6× of maintenance margin, and when it becomes liquidatable.',
-          delegator: 'A message when a validator you delegate to is benched or jailed (and stops earning), goes standby or exits, comes back, or changes its commission — and when MRSN you undelegated can be withdrawn.',
+          delegator: 'A message when a validator you delegate to is benched or jailed (and stops earning), goes standby or exits, comes back, or changes its commission, and when MRSN you undelegated can be withdrawn.',
         }[kind]}{' '}One wallet signature, no transaction; /stop in the chat ends it.
         {link && <> Waiting for you to press <b>Start</b> in Telegram (code <code className="font-mono">{link.code}</code>, valid 15 min)…</>}
       </p>

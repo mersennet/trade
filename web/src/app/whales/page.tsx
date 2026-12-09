@@ -188,7 +188,7 @@ export default function WhalesPage() {
                         'px-4 py-2 text-right font-mono font-semibold tabular-nums',
                         w.pnl == null ? 'text-dim' : w.pnl >= 0 ? 'text-green' : 'text-red'
                       )}>
-                        {w.pnl == null ? '—' : `${w.pnl >= 0 ? '+' : ''}${formatNumber(w.pnl, 2)} MRSN`}
+                        {w.pnl == null ? '-' : `${w.pnl >= 0 ? '+' : ''}${formatNumber(w.pnl, 2)} MRSN`}
                       </td>
                       <td className="px-4 py-2 text-right text-dim text-[10.5px]">{formatTimeAgo(w.last_active)}</td>
                     </tr>

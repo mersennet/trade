@@ -144,7 +144,7 @@ router.get('/:marketId/ticker', async (req, res) => {
 
     // Open interest + long/short accounts from CHAIN positions (services/
     // openInterest.js, refreshed every minute). null until the first snapshot
-    // so the UI shows "—" rather than a made-up figure.
+    // so the UI shows "-" rather than a made-up figure.
     const snap = oi.openInterest(marketId, markPrice);
     const openInterest = snap ? snap.openInterest : null;
     const longAccounts = snap ? snap.longAccounts : null;

@@ -90,7 +90,7 @@ export default function Header() {
         </h1>
         <Link
           href="/risk"
-          title="Public testnet — trade with caution; bugs may exist. Read the risk disclosure."
+          title="Public testnet: trade with caution; bugs may exist. Read the risk disclosure."
           className="shrink-0 px-1.5 py-[3px] border border-yellow/40 bg-yellow/5 text-yellow text-[9px] font-semibold uppercase tracking-[0.14em] leading-none hover:bg-yellow/15 transition-colors"
         >
           Testnet

@@ -70,7 +70,7 @@ export function useConditionalOrders() {
       const px = await place(c, c.size, c.limitPrice ? 'limit' : 'take', c.limitPrice || undefined);
       removeConditional(c.id);
       const what = c.limitPrice ? `limit ${c.isBuy ? 'buy' : 'sell'} ${c.size} resting @ ${px}` : `${c.isBuy ? 'bought' : 'sold'} ${c.size} @ ~${px}`;
-      toast(`${label} triggered on ${c.marketSymbol} at ${mark} — ${what}`, 'success');
+      toast(`${label} triggered on ${c.marketSymbol} at ${mark}: ${what}`, 'success');
       useStore.getState().addNotification('fill', `${label} triggered`, `${c.marketSymbol}: mark ${mark}, ${what}`);
       if (useStore.getState().soundEnabled) {
         const { playSound } = await import('@/lib/sounds');
@@ -80,7 +80,7 @@ export function useConditionalOrders() {
       removeConditional(c.id);
       const msg = (e as Error).message || 'unknown error';
       toast(`${label} on ${c.marketSymbol} triggered but the order FAILED: ${msg}`, 'error');
-      useStore.getState().addNotification('warning', `${label} failed`, `${c.marketSymbol}: ${msg}. The order was not placed — re-arm it or trade manually.`);
+      useStore.getState().addNotification('warning', `${label} failed`, `${c.marketSymbol}: ${msg}. The order was not placed. Re-arm it or trade manually.`);
     }
   }
 

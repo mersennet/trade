@@ -26,7 +26,7 @@ const ENDPOINTS = [
   { method: 'GET', path: '/protocol/upgrades', desc: 'Protocol upgrades: upcoming (live + announced estimate) and completed (actual activation time vs the estimate on record)' },
   { method: 'GET', path: '/nodes/builds', desc: 'Build/version of every reachable node vs the current release' },
   { method: 'GET', path: '/whales/activity', desc: 'Large trades (mostly the network\'s own market-making bots)' },
-  { method: 'GET', path: '/bridge/chains', desc: 'Bridge chains (disabled — bridge not live)' },
+  { method: 'GET', path: '/bridge/chains', desc: 'Bridge chains (disabled: bridge not live)' },
   { method: 'GET', path: '/oracle/prices', desc: 'Oracle price feeds' },
   { method: 'GET', path: '/health', desc: 'Health check' },
 ];
@@ -63,10 +63,10 @@ export default function ApiPage() {
         <h3 className="text-xs font-medium text-foreground uppercase tracking-wider mb-3">Quick Start</h3>
         <p className="text-xs text-dim mb-3">
           Market data is served over REST/WebSocket, but <span className="text-foreground">orders are signed
-          transactions</span> to the on-chain CLOB precompile — the API rejects unsigned order submission
+          transactions</span> to the on-chain CLOB precompile: the API rejects unsigned order submission
           with <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">SIGNED_ORDER_REQUIRED</code>.
           The TypeScript SDK (<code className="bg-surface-2 px-1 py-0.5 rounded font-mono">@mersennet/sdk</code>)
-          is not yet published to npm — build it from the monorepo&apos;s <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">sdk-ts/</code> package.
+          is not yet published to npm. Build it from the monorepo&apos;s <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">sdk-ts/</code> package.
         </p>
         <pre className="bg-surface-2 rounded-lg p-4 text-xs text-foreground overflow-x-auto font-mono">
 {`// Place an order: signed tx to the CLOB precompile (ethers v6)
@@ -126,10 +126,10 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
         <div className="divide-y divide-border text-xs">
           {[
             ['200', 'JSON body. Market ids are numeric (see /markets); candles also accept a symbol such as MRSN-USD.'],
-            ['400', '{ "error": "Invalid parameter", "detail"?: string } — a non-numeric id, malformed timestamp or out-of-range number.'],
-            ['404', '{ "error": "Not found" } — unknown route or market.'],
-            ['429', '{ "error": "Too many requests…" } — per-IP budget exhausted; RateLimit-Remaining / RateLimit-Reset headers say when to retry.'],
-            ['500', '{ "error": "Internal error" } — logged server-side; report persistent ones via Feedback.'],
+            ['400', '{ "error": "Invalid parameter", "detail"?: string }: a non-numeric id, malformed timestamp or out-of-range number.'],
+            ['404', '{ "error": "Not found" }: unknown route or market.'],
+            ['429', '{ "error": "Too many requests…" }: per-IP budget exhausted; RateLimit-Remaining / RateLimit-Reset headers say when to retry.'],
+            ['500', '{ "error": "Internal error" }: logged server-side; report persistent ones via Feedback.'],
           ].map(([code, text]) => (
             <div key={code} className="flex items-start gap-3 px-4 py-2.5">
               <span className={cn('w-10 font-mono font-bold', code === '200' ? 'text-green' : code === '500' ? 'text-red' : 'text-yellow')}>{code}</span>
@@ -138,7 +138,7 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
           ))}
         </div>
         <div className="px-4 py-3 border-t border-border text-xs text-dim">
-          WebSocket: frames up to 16 KiB, at most 64 channels per connection; the server closes with 1009 (frame too large) or 1013 (busy — retry with backoff).
+          WebSocket: frames up to 16 KiB, at most 64 channels per connection; the server closes with 1009 (frame too large) or 1013 (busy, retry with backoff).
         </div>
       </div>
 
@@ -165,8 +165,8 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
       <div className="bg-surface border border-border rounded-xl p-4 space-y-2">
         <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Authentication</h3>
         <p className="text-sm text-dim">
-          No API key. Every read endpoint is public (600 requests per minute per IP). Everything that changes state — orders, collateral,
-          agent keys, staking, vault deposits — is a transaction you sign with your own wallet and send to the chain; this API never holds
+          No API key. Every read endpoint is public (600 requests per minute per IP). Everything that changes state (orders, collateral,
+          agent keys, staking, vault deposits) is a transaction you sign with your own wallet and send to the chain; this API never holds
           keys and cannot act for you. For bots, use the <a href="https://docs.mersennet.com/developers/sdks/javascript/" target="_blank" rel="noopener" className="text-primary hover:underline">TypeScript</a>,{' '}
           <a href="https://docs.mersennet.com/developers/sdks/python/" target="_blank" rel="noopener" className="text-primary hover:underline">Python</a> or{' '}
           <a href="https://docs.mersennet.com/developers/sdks/go/" target="_blank" rel="noopener" className="text-primary hover:underline">Go</a> SDK, or sign <code className="bg-surface-2 px-1.5 py-0.5 rounded text-xs font-mono text-foreground">placeOrder</code> calldata yourself (see <a href="https://docs.mersennet.com/developers/tutorials/trade-via-sdk/" target="_blank" rel="noopener" className="text-primary hover:underline">Trade via SDK</a>).

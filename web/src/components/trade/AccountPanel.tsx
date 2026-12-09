@@ -166,7 +166,7 @@ export default function AccountPanel() {
   useEffect(() => {
     if (stats.liqRisk && !warnedRef.current) {
       warnedRef.current = true;
-      toast(stats.liquidatable ? 'Your account is liquidatable — the keeper can close positions now. Deposit collateral or reduce size.' : `Liquidation risk: equity is ${stats.liqRatio.toFixed(2)}× maintenance margin. Deposit collateral or reduce size.`, 'warning');
+      toast(stats.liquidatable ? 'Your account is liquidatable: the keeper can close positions now. Deposit collateral or reduce size.' : `Liquidation risk: equity is ${stats.liqRatio.toFixed(2)}× maintenance margin. Deposit collateral or reduce size.`, 'warning');
     }
     if (!stats.liqRisk) warnedRef.current = false;
   }, [stats.liqRisk, stats.liquidatable, stats.liqRatio, toast]);
@@ -178,7 +178,7 @@ export default function AccountPanel() {
       <div className="bg-surface border border-border rounded-xl md:border-0 md:rounded-none p-3 shrink-0">
         <h2 className="text-[11px] text-dim font-medium uppercase tracking-wider mb-2">Account</h2>
         <div className="space-y-1.5 opacity-60 select-none" aria-hidden>
-          {[['Equity', '— MRSN'], ['Unrealized PnL', '—'], ['Margin used', '—'], ['Available', '—']].map(([k, v]) => (
+          {[['Equity', '- MRSN'], ['Unrealized PnL', '-'], ['Margin used', '-'], ['Available', '-']].map(([k, v]) => (
             <div key={k} className="flex items-center justify-between"><span className="text-[11px] text-dim">{k}</span><span className="text-xs font-mono text-foreground/60">{v}</span></div>
           ))}
         </div>
@@ -231,7 +231,7 @@ export default function AccountPanel() {
           </span>
         </div>
         {/* Margin usage bar — HL-style color states so risk is glanceable */}
-        <div className="h-1 bg-surface-2 rounded-full overflow-hidden" title="Margin ratio: maintenance margin / equity — at 100% the keeper can liquidate">
+        <div className="h-1 bg-surface-2 rounded-full overflow-hidden" title="Margin ratio: maintenance margin / equity (at 100% the keeper can liquidate)">
           <div
             className={cn(
               'h-full rounded-full transition-all duration-500',
@@ -247,13 +247,13 @@ export default function AccountPanel() {
         {stats.mmBps > 0 && stats.totalNotional > 0 && (
           <div className="flex items-center justify-between" title={`Maintenance margin is ${stats.mmBps / 100}% of open notional; below it the keeper liquidates.`}>
             <span className="text-[11px] text-dim">Maintenance margin</span>
-            <span className={cn('text-xs font-mono font-medium', stats.liqRisk ? 'text-red' : 'text-foreground/70')}>{formatNumber(stats.maintenance, 2)} MRSN · equity {Number.isFinite(stats.liqRatio) ? `${stats.liqRatio.toFixed(2)}×` : '—'}</span>
+            <span className={cn('text-xs font-mono font-medium', stats.liqRisk ? 'text-red' : 'text-foreground/70')}>{formatNumber(stats.maintenance, 2)} MRSN · equity {Number.isFinite(stats.liqRatio) ? `${stats.liqRatio.toFixed(2)}×` : '-'}</span>
           </div>
         )}
         {stats.liqRisk && (
           <div className="rounded-lg border border-red/50 bg-red/10 px-3 py-2 text-[11px] text-red leading-relaxed" role="alert">
             {stats.liquidatable
-              ? <>Your account is <b>liquidatable</b>: equity {formatNumber(stats.accountEquity, 2)} MRSN is at or below maintenance {formatNumber(stats.maintenance, 2)} MRSN. The keeper can close positions any moment — deposit collateral or reduce size now.</>
+              ? <>Your account is <b>liquidatable</b>: equity {formatNumber(stats.accountEquity, 2)} MRSN is at or below maintenance {formatNumber(stats.maintenance, 2)} MRSN. The keeper can close positions any moment. Deposit collateral or reduce size now.</>
               : <><b>Liquidation risk.</b> Equity {formatNumber(stats.accountEquity, 2)} MRSN is {stats.liqRatio.toFixed(2)}× maintenance ({formatNumber(stats.maintenance, 2)} MRSN); liquidation at 1.0×. Deposit collateral or reduce size.</>}
           </div>
         )}
@@ -261,7 +261,7 @@ export default function AccountPanel() {
         <div className="h-px bg-border" />
         {/* Native MRSN is both the gas asset and the depositable balance —
             one row, not two rows disagreeing about the same number. */}
-        <div className="flex items-center justify-between" title="Native MRSN in your wallet — pays gas, and is what you deposit as collateral">
+        <div className="flex items-center justify-between" title="Native MRSN in your wallet: pays gas, and is what you deposit as collateral">
           <span className="text-[11px] text-dim">Wallet (gas)</span>
           <span className={cn(
             'text-xs font-mono font-medium',
@@ -415,19 +415,19 @@ export default function AccountPanel() {
                 }
                 const b = tokenBalances[transferAsset];
                 if (transferMode === 'deposit' && b && want > b.wallet + 1e-9) {
-                  toast(`You have ${b.wallet.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${transferAsset} in this wallet — you can deposit at most that`, 'error'); return;
+                  toast(`You have ${b.wallet.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${transferAsset} in this wallet: you can deposit at most that`, 'error'); return;
                 }
                 if (transferMode === 'withdraw' && b && want > b.deposited + 1e-9) {
-                  toast(`You have ${b.deposited.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${transferAsset} deposited — you can withdraw at most that`, 'error'); return;
+                  toast(`You have ${b.deposited.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${transferAsset} deposited: you can withdraw at most that`, 'error'); return;
                 }
               } else if (transferMode === 'withdraw' && want > collateralNative + 1e-9) {
-                toast(`You have ${collateralNative.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN deposited — you can withdraw at most that (USDC collateral is withdrawn as USDC)`, 'error'); return;
+                toast(`You have ${collateralNative.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN deposited: you can withdraw at most that (USDC collateral is withdrawn as USDC)`, 'error'); return;
               }
               // Native deposits move whole MRSN from the wallet: refuse before the
               // chain does when the wallet cannot cover the amount plus gas.
               if (transferMode === 'deposit' && transferAsset === 'MRSN') {
                 if (want < 1) { toast('Deposit at least 1 MRSN (whole MRSN)', 'error'); return; }
-                if (want + 0.01 > walletMrsn) { toast(`You have ${walletMrsn.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet — keep a little for gas (the faucet gives 1,001 an hour)`, 'error'); return; }
+                if (want + 0.01 > walletMrsn) { toast(`You have ${walletMrsn.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet. Keep a little for gas (the faucet gives 1,001 an hour)`, 'error'); return; }
               }
               setTransferring(true);
               try {

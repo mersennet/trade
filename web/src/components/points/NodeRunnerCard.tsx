@@ -37,7 +37,7 @@ export default function NodeRunnerCard() {
       const message = `Mersennet node runner verification\nnode: ${h}\nwallet: ${address.toLowerCase()}`;
       const signature = await (signer as JsonRpcSigner).signMessage(message);
       const r = await api.verifyNode({ host: h, wallet: address, signature });
-      setResult({ ok: true, text: `Verified — node ${r.identity.slice(0, 10)}… at height ${r.height.toLocaleString()} (${r.version}). ${r.pointsPerDay} points per day while it stays online.` });
+      setResult({ ok: true, text: `Verified: node ${r.identity.slice(0, 10)}… at height ${r.height.toLocaleString()} (${r.version}). ${r.pointsPerDay} points per day while it stays online.` });
       setHost('');
       refresh();
     } catch (e) {
@@ -60,7 +60,7 @@ export default function NodeRunnerCard() {
           Install in one command (<a href="https://docs.mersennet.com/validators/run-a-node/" target="_blank" rel="noopener" className="text-primary hover:underline">guide</a>),
           set <code className="font-mono text-[11px] text-foreground">&quot;operator_address&quot;: &quot;{address ? address.toLowerCase() : '0x…your wallet'}&quot;</code> in the
           <code className="font-mono text-[11px] text-foreground"> p2p</code> section of <code className="font-mono text-[11px] text-foreground">/etc/mersennet/config.json</code> (or install with <code className="font-mono text-[11px] text-foreground">--operator</code>) and restart it.
-          Verification is automatic: within about ten minutes of your node being heard by the network it appears here and on the explorer as yours. The button below does the same check immediately — use it for confirmation or if your node sits behind NAT.
+          Verification is automatic: within about ten minutes of your node being heard by the network it appears here and on the explorer as yours. The button below does the same check immediately. Use it for confirmation or if your node sits behind NAT.
         </p>
 
         {mine.length > 0 && (

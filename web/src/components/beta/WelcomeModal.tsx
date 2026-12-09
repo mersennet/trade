@@ -96,13 +96,13 @@ export default function WelcomeModal() {
           <ul className="space-y-2.5 mb-5 text-[13px] text-foreground/80">
             <Bullet tone="green">
               Connect a wallet,{' '}
-              <Link href="/faucet" className="underline text-primary hover:text-primary-hover">claim 1,001 free MRSN</Link>, deposit it as collateral and place a first order — the checklist on the trade page walks you through it.
+              <Link href="/faucet" className="underline text-primary hover:text-primary-hover">claim 1,001 free MRSN</Link>, deposit it as collateral and place a first order. The checklist on the trade page walks you through it.
             </Bullet>
             <Bullet tone="green">
               Prices are quoted in USD; balances, margin and PnL are in MRSN. On the testnet one MRSN of collateral counts as one dollar of margin.
             </Bullet>
             <Bullet tone="green">
-              Earn <Link href="/points" className="underline text-primary hover:text-primary-hover">points</Link> by trading, running a node or pooling MRSN in the maker vault — and with 1,000 MRSN you can{' '}
+              Earn <Link href="/points" className="underline text-primary hover:text-primary-hover">points</Link> by trading, running a node or pooling MRSN in the maker vault. With 1,000 MRSN you can{' '}
               <Link href="/staking" className="underline text-primary hover:text-primary-hover">register as a validator</Link>.
             </Bullet>
             <Bullet tone="yellow">

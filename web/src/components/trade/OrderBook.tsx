@@ -291,7 +291,7 @@ export default function OrderBook() {
             <div className="flex-1 flex items-center justify-center">
               <EmptyState
                 label="Book is empty"
-                hint="No resting orders. Be the first maker — maker fills earn the rebate tier."
+                hint="No resting orders. Be the first maker: maker fills earn the rebate tier."
                 action={
                   <button
                     onClick={() => {
@@ -315,7 +315,7 @@ export default function OrderBook() {
             <div className="flex-1 overflow-hidden flex flex-col justify-center min-h-0">
               {asks.length === 0 && (
                 <div className="py-4 text-center text-[10px] text-dim">
-                  No asks resting — sells fill instantly
+                  No asks resting, sells fill instantly
                 </div>
               )}
               <div className="overflow-y-auto flex flex-col-reverse min-h-0 max-h-[calc(50%-20px)]">
@@ -324,7 +324,7 @@ export default function OrderBook() {
                     key={`a-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)} — set price ${formatPrice(level.price)} (buy side)`}
+                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (buy side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-red/8 font-mono transition-colors outline-none focus-visible:bg-red/12"
                     onMouseEnter={(e) => previewFor(asks, i, 'buy', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
@@ -353,7 +353,7 @@ export default function OrderBook() {
 
               {bids.length === 0 && (
                 <div className="py-4 text-center text-[10px] text-dim">
-                  No bids resting — buys fill instantly
+                  No bids resting, buys fill instantly
                 </div>
               )}
               <div className="overflow-y-auto min-h-0 max-h-[calc(50%-20px)]">
@@ -362,7 +362,7 @@ export default function OrderBook() {
                     key={`b-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)} — set price ${formatPrice(level.price)} (sell side)`}
+                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (sell side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-green/8 font-mono transition-colors outline-none focus-visible:bg-green/12"
                     onMouseEnter={(e) => previewFor(bids, i, 'sell', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}

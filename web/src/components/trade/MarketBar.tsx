@@ -53,7 +53,7 @@ export default function MarketBar() {
   }, [showSelector]);
 
   // Untraded (permissionlessly listed) markets sink to the end of the tab
-  // strip so dead "—" tabs never sit ahead of live markets.
+  // strip so dead "-" tabs never sit ahead of live markets.
   const activeMarkets = useMemo(() => {
     const quiet = (m: Market) => {
       const t = tickers[m.id];
@@ -112,7 +112,7 @@ export default function MarketBar() {
               <span className="text-[9px] px-1.5 py-0.5 bg-primary/10 text-primary rounded font-semibold">{market.maxLeverage}x</span>
             </div>
             <span className="font-mono text-sm font-bold text-foreground tabular-nums">
-              {currentTicker ? formatPrice(currentTicker.markPrice) : '—'}
+              {currentTicker ? formatPrice(currentTicker.markPrice) : '-'}
             </span>
             <span className={cn(
               'text-[10px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded',
@@ -195,7 +195,7 @@ export default function MarketBar() {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-mono text-xs text-foreground tabular-nums">
-                        {t ? formatPrice(t.markPrice) : '—'}
+                        {t ? formatPrice(t.markPrice) : '-'}
                       </span>
                       <span className={cn('text-[10px] font-mono tabular-nums w-14 text-right', ch >= 0 ? 'text-green' : 'text-red')}>
                         {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
@@ -239,7 +239,7 @@ export default function MarketBar() {
               <TokenLogo symbol={m.base} size={16} />
               <span className={cn('font-bold', active && 'text-primary-bright')}>{m.base}</span>
               <span className="font-mono tabular-nums text-foreground/70">
-                {t ? formatPrice(t.markPrice) : '—'}
+                {t ? formatPrice(t.markPrice) : '-'}
               </span>
               {t && (
                 <span className={cn('text-[10px] font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
@@ -314,10 +314,10 @@ export default function MarketBar() {
                 value={`${market.maxLeverage}×`}
                 title={market.marginEnforced
                   ? 'Initial margin 10% of notional, maintenance 5%'
-                  : 'From block 1,605,600 (Sun 20 Sep): 10% initial margin. Until then the chain enforces no margin — keep positions inside this limit anyway.'}
+                  : 'From block 1,605,600 (Sun 20 Sep): 10% initial margin. Until then the chain enforces no margin. Keep positions inside this limit anyway.'}
                 className="hidden lg:flex"
               />
-              <Stat label="Open Interest" value={stats.openInterest == null ? '—' : formatCompact(stats.openInterest)} className="hidden lg:flex" title="Sum of long positions at the mark, read from chain accounts every minute" />
+              <Stat label="Open Interest" value={stats.openInterest == null ? '-' : formatCompact(stats.openInterest)} className="hidden lg:flex" title="Sum of long positions at the mark, read from chain accounts every minute" />
               {stats.longPct !== null && (
                 <Stat
                   label="L/S Accounts"
@@ -331,12 +331,12 @@ export default function MarketBar() {
 
           <Stat
             label="Best Bid"
-            value={stats.bestBid > 0 ? formatPrice(stats.bestBid) : '—'}
+            value={stats.bestBid > 0 ? formatPrice(stats.bestBid) : '-'}
             valueClass={stats.bestBid > 0 ? 'text-green' : 'text-dim'}
           />
           <Stat
             label="Best Ask"
-            value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk) : '—'}
+            value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk) : '-'}
             valueClass={stats.bestAsk > 0 ? 'text-red' : 'text-dim'}
           />
         </div>

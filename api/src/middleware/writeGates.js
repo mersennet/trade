@@ -24,7 +24,7 @@ function previewWrites(req, res, next) {
   if (PREVIEW_ON) return next();
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
   return res.status(410).json({
-    error: 'This is a roadmap preview: actions are disabled on the public testnet. Perpetuals, staking, the Maker Vault and points are live — see the Preview banner for what ships when.',
+    error: 'This is a roadmap preview: actions are disabled on the public testnet. Perpetuals, staking, the Maker Vault and points are live. See the Preview banner for what ships when.',
     code: 'PREVIEW_DISABLED',
   });
 }

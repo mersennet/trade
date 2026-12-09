@@ -145,7 +145,7 @@ export default function PositionsTable() {
         sl: sl ? String(sl) : null,
         ts: Date.now(),
       });
-      toast(`Bracket set on ${pos.symbol} — executes while this session is open`, 'success');
+      toast(`Bracket set on ${pos.symbol} (executes while this session is open)`, 'success');
       setTpslEditFor(null);
       setTpInput('');
       setSlInput('');
@@ -218,7 +218,7 @@ export default function PositionsTable() {
     } catch (e) {
       const raw = (e as Error).message || '';
       const msg = useOneClick && /insufficient funds|insufficient balance for gas/i.test(raw)
-        ? `Your one-click agent key is out of gas — top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
+        ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
         : raw;
       toast(`Close failed: ${msg}`, 'error');
     }
@@ -354,7 +354,7 @@ export default function PositionsTable() {
                         {pnl >= 0 ? '+' : ''}{formatNumber(pnl, 2)}
                       </td>
                       <td className="px-2 py-2.5 text-right text-yellow/70 font-mono tabular-nums text-[11px]">
-                        {liq > 0 ? formatPrice(liq) : '—'}
+                        {liq > 0 ? formatPrice(liq) : '-'}
                       </td>
                       <td className="px-2 py-2.5 text-right">
                         {(() => {
@@ -468,7 +468,7 @@ export default function PositionsTable() {
                               onClick={() => setTpslEditFor(null)}
                               className="px-2 py-1.5 text-[11px] text-dim hover:text-foreground transition-colors"
                             >Cancel</button>
-                            <span className="text-[9.5px] text-dim">Closing orders only — fires while this session is open (instant with one-click trading).</span>
+                            <span className="text-[9.5px] text-dim">Closing orders only. Fires while this session is open (instant with one-click trading).</span>
                           </div>
                         </td>
                       </tr>
@@ -511,7 +511,7 @@ export default function PositionsTable() {
                   const when = c.kind === 'stop'
                     ? `${c.isBuy ? '≥' : '≤'} ${c.triggerPrice}${c.limitPrice ? ` → ${c.limitPrice}` : ''}`
                     : c.kind === 'trailing'
-                      ? `${c.trailPct}% from ${c.extreme ?? '—'}`
+                      ? `${c.trailPct}% from ${c.extreme ?? '-'}`
                       : `${c.executed || 0}/${c.slices} slices`;
                   return (
                     <tr key={c.id} className="border-b border-border/30 bg-yellow/[0.04]" title="Armed in this browser: fires while a Mersennet Trade tab is open (silently with one-click, otherwise with a wallet popup).">
@@ -628,9 +628,9 @@ export default function PositionsTable() {
                   return (
                     <tr key={i} className="border-b border-border/30 hover:bg-surface-2/50 transition-colors">
                       <td className="px-3 py-2 text-dim font-mono text-[10px] whitespace-nowrap" title={when ? when.toLocaleString() : ''}>
-                        {when ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
+                        {when ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '-'}
                       </td>
-                      <td className="px-2 py-2 text-foreground/80">{rec.market || '—'}</td>
+                      <td className="px-2 py-2 text-foreground/80">{rec.market || '-'}</td>
                       <td className={cn('px-2 py-2 font-semibold capitalize', o.side?.toLowerCase() === 'buy' ? 'text-green' : 'text-red')}>
                         {o.side}
                       </td>
@@ -655,7 +655,7 @@ export default function PositionsTable() {
                             rel="noopener noreferrer"
                             className="text-primary/70 hover:text-primary transition-colors"
                           >#{rec.block_number}</a>
-                        ) : '—'}
+                        ) : '-'}
                       </td>
                     </tr>
                   );

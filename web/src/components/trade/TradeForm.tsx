@@ -234,11 +234,11 @@ export default function TradeForm() {
     const r = parseFloat(riskPct) / 100;
     const entry = parseFloat(calcEntry);
     const sl = parseFloat(calcSl);
-    if (!r || !entry || !sl || entry === sl) return '—';
+    if (!r || !entry || !sl || entry === sl) return '-';
     const riskPerUnit = Math.abs(entry - sl);
     // Sizes against real collateral only; an imaginary 10,000 MRSN account
     // produced sizes the chain could never fill.
-    if (!(collateral > 0)) return '—';
+    if (!(collateral > 0)) return '-';
     return floorLots(collateral * r / riskPerUnit);
   };
 
@@ -277,26 +277,26 @@ export default function TradeForm() {
       return;
     }
     if (!Number.isInteger(Number(trade.size))) {
-      toast(`Sizes are whole ${market.base} on this market (lot 1) — enter ${Math.floor(Number(trade.size)) || 1} or more whole units.`, 'error');
+      toast(`Sizes are whole ${market.base} on this market (lot 1). Enter ${Math.floor(Number(trade.size)) || 1} or more whole units.`, 'error');
       return;
     }
     const pieces = trade.orderType === 'twap' ? Math.floor(Number(twapSlices)) : trade.orderType === 'scale' ? Math.floor(Number(scaleCount)) : 1;
     if (pieces > 1 && Number(trade.size) < pieces) {
-      toast(`${trade.orderType === 'twap' ? 'A TWAP' : 'A ladder'} of ${pieces} orders needs at least ${pieces} ${market.base} — sizes are whole units.`, 'error');
+      toast(`${trade.orderType === 'twap' ? 'A TWAP' : 'A ladder'} of ${pieces} orders needs at least ${pieces} ${market.base} (sizes are whole units).`, 'error');
       return;
     }
     // The chain has no reduce-only flag: it is enforced at submission against
     // the live position, which only holds for orders that execute at once.
     const immediate = trade.orderType === 'market' || (trade.orderType === 'limit' && trade.tif !== 'gtc' && !chase);
     if (trade.reduceOnly && !immediate) {
-      toast('Reduce Only works with market orders and IOC/FOK limits — a resting or triggered order could open a position if yours closes first.', 'error');
+      toast('Reduce Only works with market orders and IOC/FOK limits: a resting or triggered order could open a position if yours closes first.', 'error');
       return;
     }
     const tpN = trade.tpEnabled ? Number(trade.tpPrice) || 0 : 0;
     const slN = trade.tpEnabled ? Number(trade.slPrice) || 0 : 0;
     if (tpN > 0 || slN > 0) {
       if (trade.orderType !== 'market' && trade.orderType !== 'limit') {
-        toast('TP/SL attaches to market and limit orders — for other order types, set it on the position once it opens.', 'error');
+        toast('TP/SL attaches to market and limit orders. For other order types, set it on the position once it opens.', 'error');
         return;
       }
       if (trade.reduceOnly) {
@@ -362,7 +362,7 @@ export default function TradeForm() {
         const resting = (o.orders || []).filter((ro) => !beforeIds.has(orderKey(ro)));
         const notify = useStore.getState().addNotification;
         if (filled > 0 && resting.length > 0) {
-          const msg = `Partially filled ${formatNumber(filled, 4)} ${market.base} — remainder resting @ ${price}`;
+          const msg = `Partially filled ${formatNumber(filled, 4)} ${market.base}, remainder resting @ ${price}`;
           toast(msg, 'success');
           notify('fill', 'Partial fill', `${market.symbol}: ${msg}`);
           return;
@@ -372,7 +372,7 @@ export default function TradeForm() {
           const requested = requestedSize ? Number(requestedSize) : 0;
           const shortfall = requested > 0 && filled < requested - 1e-9;
           const msg = shortfall
-            ? `Filled ${formatNumber(filled, 4)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} — book depth exhausted`
+            ? `Filled ${formatNumber(filled, 4)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} (book depth exhausted)`
             : `Filled ${formatNumber(filled, 4)} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''}`;
           toast(msg, shortfall ? 'warning' : 'success');
           notify('fill', `${isBuy ? 'Bought' : 'Sold'} ${market.base}`, `${market.symbol}: ${msg}`);
@@ -385,7 +385,7 @@ export default function TradeForm() {
       } catch { /* retry */ }
     }
     // Nothing changed after polling: an IOC/market order that crossed nothing.
-    toast('No fill — no liquidity within your slippage tolerance', 'warning');
+    toast('No fill: no liquidity within your slippage tolerance', 'warning');
     useStore.getState().addNotification('warning', 'No fill', `${market.symbol}: order crossed nothing within your slippage tolerance`);
   };
 
@@ -450,7 +450,7 @@ export default function TradeForm() {
           const trig = Number(triggerPrice);
           const mark = tickers[market.id]?.markPrice || 0;
           if (mark && (isBuy ? trig <= mark : trig >= mark)) {
-            throw new Error(`A ${isBuy ? 'buy' : 'sell'} stop must be ${isBuy ? 'above' : 'below'} the current mark (${mark}) — use a limit order for the other direction.`);
+            throw new Error(`A ${isBuy ? 'buy' : 'sell'} stop must be ${isBuy ? 'above' : 'below'} the current mark (${mark}). Use a limit order for the other direction.`);
           }
           useStore.getState().addConditional({ ...base, kind: 'stop', triggerPrice: trig, limitPrice: stopLimit ? Number(trade.price) : null });
           toast(`${stopLimit ? 'Stop-limit' : 'Stop'} armed on ${market.symbol}: ${isBuy ? 'buy' : 'sell'} ${trade.size} when mark ${isBuy ? '≥' : '≤'} ${trig}`, 'success');
@@ -461,7 +461,7 @@ export default function TradeForm() {
           const d = TWAP_DURATIONS.find((x) => x.value === twapDuration) || TWAP_DURATIONS[1];
           const slices = Math.floor(Number(twapSlices));
           useStore.getState().addConditional({ ...base, kind: 'twap', slices, intervalMs: Math.floor(d.ms / slices), executed: 0, nextAt: Date.now() });
-          toast(`TWAP started on ${market.symbol}: ${trade.size} in ${slices} slices over ${d.label}${useOneClick ? '' : ' — each slice asks for a wallet signature; enable one-click to run silently'}`, 'success');
+          toast(`TWAP started on ${market.symbol}: ${trade.size} in ${slices} slices over ${d.label}${useOneClick ? '' : ' (each slice asks for a wallet signature; enable one-click to run silently)'}`, 'success');
         }
         if (!useOneClick) {
           useStore.getState().addNotification('info', 'Conditional order armed', 'Orders arm in this browser and fire while a Mersennet Trade tab is open. Enable one-click trading in Settings so they fire without a wallet popup.');
@@ -481,10 +481,10 @@ export default function TradeForm() {
         const scaleScale = await gps(market.id);
         const slices = splitWholeLots(total, n);
         if (slices.some((s) => s === 0)) {
-          toast(`A ladder of ${n} orders needs at least ${n} ${market.base} (sizes are whole units) — lower the order count or raise the size.`, 'error');
+          toast(`A ladder of ${n} orders needs at least ${n} ${market.base} (sizes are whole units). Lower the order count or raise the size.`, 'error');
           return;
         }
-        if (!useOneClick) toast(`Placing ${n} orders — your wallet will ask ${n} times (enable one-click to skip)`, 'info');
+        if (!useOneClick) toast(`Placing ${n} orders: your wallet will ask ${n} times (enable one-click to skip)`, 'info');
         let placed = 0;
         for (let i = 0; i < n; i++) {
           const px = roundToTick(lo + step * i, scaleScale); // the market's finest tick
@@ -520,7 +520,7 @@ export default function TradeForm() {
         // post-only order at the top of the book and re-pegs it on every move.
         if (trade.orderType === 'limit' && chase) {
           if (!useOneClick || !sessionKey) {
-            throw new Error('Chase orders need one-click trading (session key) — enable it in settings.');
+            throw new Error('Chase orders need one-click trading (session key). Enable it in settings.');
           }
           const chaseLots = Number(trade.size);
           if (!Number.isInteger(chaseLots) || chaseLots <= 0) {
@@ -577,7 +577,7 @@ export default function TradeForm() {
         if (trade.reduceOnly) {
           const { livePositionSize } = await import('@/lib/positions');
           const live = await livePositionSize(orderOwner, market.id);
-          if (live === null) throw new Error('Could not read your position from the chain — try again.');
+          if (live === null) throw new Error('Could not read your position from the chain. Try again.');
           const reducible = trade.side === 'buy' ? -live : live;
           if (reducible <= 0) {
             throw new Error(`Reduce Only: there is no ${trade.side === 'buy' ? 'short' : 'long'} ${market.base} position to reduce.`);
@@ -638,7 +638,7 @@ export default function TradeForm() {
           useStore.getState().removePendingOrder(tempId);
           const msg = (e as Error).message || '';
           if (msg.includes('post-only')) {
-            throw new Error('Post-only order would cross the book — adjust your price or disable Post Only.');
+            throw new Error('Post-only order would cross the book. Adjust your price or disable Post Only.');
           }
           throw e;
         }
@@ -661,7 +661,7 @@ export default function TradeForm() {
             sl: slN > 0 ? String(slN) : null,
             ts: Date.now(),
           });
-          toast(`TP/SL set on ${market.symbol} — executes while this session is open`, 'info');
+          toast(`TP/SL set on ${market.symbol} (executes while this session is open)`, 'info');
         }
       }
       if (useStore.getState().soundEnabled) playSound('fill');
@@ -669,7 +669,7 @@ export default function TradeForm() {
     } catch (e) {
       const raw = (e as Error).message || '';
       const msg = useOneClick && /insufficient funds|insufficient balance for gas/i.test(raw)
-        ? `Your one-click agent key is out of gas — top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
+        ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
         : raw;
       toast(`Order failed: ${msg}`, 'error');
       if (useStore.getState().soundEnabled) playSound('alert');
@@ -710,7 +710,7 @@ export default function TradeForm() {
                   {trade.orderType === 'market' || trade.orderType === 'twap' ? 'Market'
                     : trade.orderType === 'stop' ? `${triggerPrice}${stopLimit ? ` → limit ${trade.price}` : ' → market'}`
                     : trade.orderType === 'trailing' ? `${trailPct}% from extreme`
-                    : trade.orderType === 'scale' ? `${scaleFrom} – ${scaleTo}`
+                    : trade.orderType === 'scale' ? `${scaleFrom} - ${scaleTo}`
                     : trade.price}
                 </span>
               </div>
@@ -857,7 +857,7 @@ export default function TradeForm() {
               className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 transition-all" />
           )}
           <p className="text-[10px] text-dim leading-relaxed">
-            {trade.side === 'buy' ? 'Fires when the mark rises to the trigger' : 'Fires when the mark falls to the trigger'} — watched in this browser, signed by {oneClickEnabled && sessionKey ? 'your one-click key' : 'your wallet (a popup at trigger time; enable one-click to skip it)'}.
+            {trade.side === 'buy' ? 'Fires when the mark rises to the trigger' : 'Fires when the mark falls to the trigger'}. Watched in this browser, signed by {oneClickEnabled && sessionKey ? 'your one-click key' : 'your wallet (a popup at trigger time; enable one-click to skip it)'}.
           </p>
         </div>
       )}
@@ -876,7 +876,7 @@ export default function TradeForm() {
           <p className="text-[10px] text-dim leading-relaxed">
             {trade.side === 'buy'
               ? `Tracks the lowest mark since armed and buys when the mark bounces ${trailPct || '…'}% above it`
-              : `Tracks the highest mark since armed and sells when the mark drops ${trailPct || '…'}% below it`} — watched in this browser while a tab is open.
+              : `Tracks the highest mark since armed and sells when the mark drops ${trailPct || '…'}% below it`}. Watched in this browser while a tab is open.
           </p>
         </div>
       )}
@@ -897,7 +897,7 @@ export default function TradeForm() {
             </div>
           </div>
           <p className="text-[10px] text-dim leading-relaxed">
-            Places {scaleCount || 'N'} resting limit orders spread evenly across the range, the total size split equally. Placed now, on-chain{oneClickEnabled && sessionKey ? '' : ' — one wallet confirmation per order without one-click'}.
+            Places {scaleCount || 'N'} resting limit orders spread evenly across the range, the total size split equally. Placed now, on-chain{oneClickEnabled && sessionKey ? '' : ' (one wallet confirmation per order without one-click)'}.
           </p>
         </div>
       )}
@@ -916,7 +916,7 @@ export default function TradeForm() {
             </div>
           </div>
           <p className="text-[10px] text-dim leading-relaxed">
-            Splits the size into {twapSlices || 'N'} market orders, one every {(() => { const d = TWAP_DURATIONS.find((x) => x.value === twapDuration); const n = Number(twapSlices) || 1; return d ? `${Math.max(1, Math.round(d.ms / n / 1000))} s` : '…'; })()} while this tab is open{oneClickEnabled && sessionKey ? '' : ' — each slice asks for a wallet signature without one-click'}.
+            Splits the size into {twapSlices || 'N'} market orders, one every {(() => { const d = TWAP_DURATIONS.find((x) => x.value === twapDuration); const n = Number(twapSlices) || 1; return d ? `${Math.max(1, Math.round(d.ms / n / 1000))} s` : '…'; })()} while this tab is open{oneClickEnabled && sessionKey ? '' : ' (each slice asks for a wallet signature without one-click)'}.
           </p>
         </div>
       )}
@@ -937,7 +937,7 @@ export default function TradeForm() {
           className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
         />
         {trade.size !== '' && !Number.isInteger(Number(trade.size)) && (
-          <p className="text-[10px] text-yellow mt-1">Sizes are whole {market.base} on this market (lot 1) — {trade.size} would be refused.</p>
+          <p className="text-[10px] text-yellow mt-1">Sizes are whole {market.base} on this market (lot 1): {trade.size} would be refused.</p>
         )}
         {/* Available balance + Max, on their own row so the label never wraps */}
         {isConnected && (
@@ -997,7 +997,7 @@ export default function TradeForm() {
           <div className="flex items-center justify-between pt-1 border-t border-border/50">
             <span className="text-[11px] text-muted">Suggested size:</span>
             <button
-              onClick={() => { const s = calcSize(); if (s !== '—') setTrade({ size: s }); }}
+              onClick={() => { const s = calcSize(); if (s !== '-') setTrade({ size: s }); }}
               className="text-[11px] text-primary font-mono font-semibold hover:underline"
             >{calcSize()} {market.base}</button>
           </div>
@@ -1096,7 +1096,7 @@ export default function TradeForm() {
               <div className="flex flex-1 gap-px bg-background rounded-md border border-border overflow-hidden">
                 {(['gtc', 'ioc', 'fok'] as const).map((tifVal) => (
                   <button key={tifVal} onClick={() => setTrade({ tif: tifVal })}
-                    title={`${TIF_LABEL[tifVal].long} — ${TIF_LABEL[tifVal].help}`}
+                    title={`${TIF_LABEL[tifVal].long}: ${TIF_LABEL[tifVal].help}`}
                     aria-label={TIF_LABEL[tifVal].long}
                     className={cn(
                       'flex-1 py-1 text-[10.5px] font-medium uppercase tracking-wide transition-colors',
@@ -1132,7 +1132,7 @@ export default function TradeForm() {
                 )}
                   title={oneClickEnabled && sessionKey
                     ? 'Auto-reprice: keeps this order pegged to the top of the book (cancels + re-places via your one-click session key) until it fills'
-                    : 'Chase needs one-click trading — enable it in settings so reprices can sign without popups'}>
+                    : 'Chase needs one-click trading. Enable it in settings so reprices can sign without popups'}>
                   <input type="checkbox" checked={chase} disabled={!oneClickEnabled || !sessionKey}
                     onChange={(e) => setChase(e.target.checked)} className="accent-primary w-3.5 h-3.5 rounded" />
                   Chase
@@ -1202,7 +1202,7 @@ export default function TradeForm() {
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary shrink-0">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
           </svg>
-          <span className="text-[10px] text-primary font-medium">Private mode — order routes through the shielded lane</span>
+          <span className="text-[10px] text-primary font-medium">Private mode: order routes through the shielded lane</span>
         </div>
       )}
 
@@ -1211,7 +1211,7 @@ export default function TradeForm() {
           already shown by the Long/Short toggle and the button color. */}
       {isConnected && !isSpot && collateral <= 0 && !trade.reduceOnly && (
         <div className="rounded-lg border border-yellow/30 bg-yellow/5 px-3 py-2 text-[11px] leading-relaxed text-foreground/85" data-testid="no-collateral-hint">
-          No collateral yet — an order needs margin escrowed on the order book first.{' '}
+          No collateral yet: an order needs margin escrowed on the order book first.{' '}
           <button type="button" onClick={requestDeposit} className="underline text-primary hover:text-primary-hover font-medium">Deposit MRSN or USDC</button>
           {walletMrsn < 1 && (
             <> · <a href={faucetHref} target="_blank" rel="noopener noreferrer" className="underline text-primary hover:text-primary-hover font-medium">claim 1,001 MRSN</a></>

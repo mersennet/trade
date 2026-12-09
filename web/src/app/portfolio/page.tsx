@@ -19,7 +19,7 @@ function HealthGauge({ factor }: { factor: number }) {
   const pct = (clampedFactor / 5) * 100;
   const color = f >= 3 ? 'text-green' : f >= 1.5 ? 'text-yellow' : 'text-red';
   const bgColor = f >= 3 ? 'bg-green' : f >= 1.5 ? 'bg-yellow' : 'bg-red';
-  const status = f >= 3 ? 'Healthy' : f >= 1.5 ? 'Warning' : f > 0 ? 'At risk' : '—';
+  const status = f >= 3 ? 'Healthy' : f >= 1.5 ? 'Warning' : f > 0 ? 'At risk' : '-';
 
   return (
     <div className="flex items-center gap-4">
@@ -89,7 +89,7 @@ export default function PortfolioPage() {
           <div className="flex-1">
             <p className="text-sm text-foreground font-semibold">Connect a wallet to see your portfolio</p>
             <p className="text-xs text-dim mt-1 leading-relaxed">
-              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your equity curve — all read from the chain.
+              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your equity curve, all read from the chain.
               New here? <Link href="/faucet" className="text-primary hover:underline">Claim testnet MRSN</Link>, deposit it as collateral from the account panel, and place a first order on <Link href="/trade" className="text-primary hover:underline">Trade</Link>.
             </p>
           </div>
@@ -174,7 +174,7 @@ export default function PortfolioPage() {
                     return (
                       <>
                         <span className="text-dim">Realized PnL <span className={cn('font-semibold', pnl >= 0 ? 'text-green' : 'text-red')}>{pnl >= 0 ? '+' : ''}{formatNumber(pnl, 2)}</span></span>
-                        <span className="text-dim">Win rate <span className="text-foreground">{decided > 0 ? `${Math.round((wins / decided) * 100)}%` : '—'}</span></span>
+                        <span className="text-dim">Win rate <span className="text-foreground">{decided > 0 ? `${Math.round((wins / decided) * 100)}%` : '-'}</span></span>
                         <span className="text-dim">Volume <span className="text-foreground">{formatNumber(Number(all.volume ?? 0), 0)}</span></span>
                       </>
                     );
@@ -280,7 +280,7 @@ export default function PortfolioPage() {
                             {pnl >= 0 ? '+' : ''}{formatNumber(pnl)}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono text-dim tabular-nums">{formatNumber(p.margin ?? 0)}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-yellow tabular-nums">{p.liquidationPrice ? formatPrice(p.liquidationPrice) : '—'}</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-yellow tabular-nums">{p.liquidationPrice ? formatPrice(p.liquidationPrice) : '-'}</td>
                         </tr>
                       );
                     })}
@@ -335,7 +335,7 @@ function PortfolioPreview() {
     <div className="bg-surface border border-border rounded-xl overflow-hidden" data-testid="portfolio-preview">
       <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
         <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Live markets</h3>
-        <span className="text-[10px] text-dim font-mono">{loadingMarkets ? '—' : markets.length} perps · open interest {formatNumber(totalOi, 0)} · live</span>
+        <span className="text-[10px] text-dim font-mono">{loadingMarkets ? '-' : markets.length} perps · open interest {formatNumber(totalOi, 0)} · live</span>
       </div>
       <table className="w-full text-xs">
         <thead>
@@ -360,9 +360,9 @@ function PortfolioPreview() {
             return (
               <tr key={m.id} className="border-b border-border/40 last:border-0 hover:bg-surface-2/40">
                 <td className="px-4 py-2.5 font-mono text-foreground">{m.symbol}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '—'}</td>
-                <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell', chg >= 0 ? 'text-green' : 'text-red')}>{t ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '—'}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground/70 hidden md:table-cell">{t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '—'}</td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</td>
+                <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell', chg >= 0 ? 'text-green' : 'text-red')}>{t ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '-'}</td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground/70 hidden md:table-cell">{t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '-'}</td>
                 <td className="px-4 py-2.5 text-right font-mono text-foreground/70">{m.maxLeverage}×</td>
                 <td className="px-4 py-2.5 text-right">
                   <button onClick={() => { setMarket(m); router.push('/trade'); }} className="text-[10px] uppercase tracking-wider text-primary hover:underline">Trade</button>

@@ -127,7 +127,7 @@ export function vaultErrorMessage(e: unknown): string {
   if (/below minimum/i.test(raw)) return 'Below the minimum deposit (1 MRSN).';
   if (/vault is full/i.test(raw)) return 'The vault is at its deposit cap right now.';
   if (/paused/i.test(raw)) return 'Deposits are paused (withdrawals still work).';
-  if (/collateral in use|margin|insufficient/i.test(raw)) return 'That amount is backing open maker positions right now — try a smaller withdrawal or again in a few minutes (the vault keeps 10 % of NAV free).';
+  if (/collateral in use|margin|insufficient/i.test(raw)) return 'That amount is backing open maker positions right now. Try a smaller withdrawal or again in a few minutes (the vault keeps 10 % of NAV free).';
   if (/bad shares/i.test(raw)) return 'You do not hold that many shares.';
   return raw.length > 180 ? raw.slice(0, 180) + '…' : raw;
 }

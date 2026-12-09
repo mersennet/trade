@@ -61,7 +61,7 @@ export default function PointsPage() {
         </svg>
         <p className="text-[12px] leading-relaxed text-foreground/80">
           <span className="text-primary font-semibold">Trading, node-runner, referral and weekly-sprint points are live.</span>{' '}
-          Trading points accrue from your on-chain volume (updated every few minutes); a verified node earns 500 points a day while it is online (below); a referrer earns 10% of each referee&apos;s trading points; the top three traders by volume each week (Monday 00:00 UTC) receive 3,000 / 2,000 / 1,000 bonus points — see the <Link href="/leaderboard" className="text-primary hover:underline">leaderboard</Link>; MRSN parked in the <Link href="/vault" className="text-primary hover:underline">maker vault</Link> earns LP points every day it stays deposited.
+          Trading points accrue from your on-chain volume (updated every few minutes); a verified node earns 500 points a day while it is online (below); a referrer earns 10% of each referee&apos;s trading points; the top three traders by volume each week (Monday 00:00 UTC) receive 3,000 / 2,000 / 1,000 bonus points (see the <Link href="/leaderboard" className="text-primary hover:underline">leaderboard</Link>); MRSN parked in the <Link href="/vault" className="text-primary hover:underline">maker vault</Link> earns LP points every day it stays deposited.
         </p>
       </div>
 
@@ -132,7 +132,7 @@ export default function PointsPage() {
 
       <p className="text-[11px] text-dim leading-relaxed">
         Points record testnet participation. They have no monetary value and promise no token, allocation or
-        reward; totals may be recalculated, and points from wash trading, farming or exploits forfeited — see the{' '}
+        reward; totals may be recalculated, and points from wash trading, farming or exploits forfeited. See the{' '}
         <Link href="/terms" className="text-primary hover:underline">terms</Link>.
       </p>
 
@@ -143,12 +143,12 @@ export default function PointsPage() {
         </div>
         <div className="divide-y divide-border">
           {[
-            { action: 'Trading',     desc: '1 point per $1 traded — both sides of a fill, maker and taker',       mult: 'Live',   tone: 'text-primary', live: true  },
+            { action: 'Trading',     desc: '1 point per $1 traded (both sides of a fill, maker and taker)',       mult: 'Live',   tone: 'text-primary', live: true  },
             { action: 'Node runner', desc: '500 points a day per operator wallet with a verified, online node (one node counts per operator)', mult: 'Live', tone: 'text-primary', live: true },
             { action: 'Vault LP',    desc: '0.1 point per MRSN per day deposited in the maker vault (1,000 MRSN for a day = 100 points), credited every few minutes. Deposits opened September 20, 2026 (block 1,605,600).', mult: 'Live', tone: 'text-primary', live: true },
-            { action: 'Referrals',   desc: <>10% of referee trading points — share your code from the <Link href="/referrals" className="text-primary hover:underline">Referrals page</Link>; the referee confirms with one signature</>, mult: 'Live', tone: 'text-primary', live: true },
+            { action: 'Referrals',   desc: <>10% of referee trading points: share your code from the <Link href="/referrals" className="text-primary hover:underline">Referrals page</Link>; the referee confirms with one signature</>, mult: 'Live', tone: 'text-primary', live: true },
             { action: 'Weekly sprint', desc: 'Top 3 by volume each week (Monday 00:00 UTC): 3,000 / 2,000 / 1,000 bonus points', mult: 'Live', tone: 'text-primary', live: true },
-            { action: 'Bug bounty', desc: <>A security issue reported privately to <a href="mailto:security@mersennet.com" className="text-primary hover:underline">security@mersennet.com</a>: 50,000 / 20,000 / 5,000 / 1,000 bonus points by severity — rules in the docs (Points — Season 1)</>, mult: 'Live', tone: 'text-primary', live: true },
+            { action: 'Bug bounty', desc: <>A security issue reported privately to <a href="mailto:security@mersennet.com" className="text-primary hover:underline">security@mersennet.com</a>: 50,000 / 20,000 / 5,000 / 1,000 bonus points by severity. Rules in the docs (Points: Season 1)</>, mult: 'Live', tone: 'text-primary', live: true },
           ].map((e) => (
             <div key={e.action} className="flex items-center justify-between px-4 py-3">
               <div>

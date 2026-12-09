@@ -99,7 +99,7 @@ app.get('/api/v1/stats', require('./src/routes/stats').handleStats);
 // Retired unsigned writers: nothing live calls them and each accepted an
 // arbitrary owner/address. Reads on the same routers keep working.
 const { retired, previewWrites } = require('./src/middleware/writeGates');
-const ON_CHAIN = 'Retired: staking is on-chain — call the staking precompile (0x…0400) from your wallet or use trade.mersennet.com/staking.';
+const ON_CHAIN = 'Retired: staking is on-chain. Call the staking precompile (0x…0400) from your wallet or use trade.mersennet.com/staking.';
 app.post('/api/v1/staking/stake', retired(ON_CHAIN));
 app.post('/api/v1/staking/unstake', retired(ON_CHAIN));
 app.post('/api/v1/staking/claim', retired(ON_CHAIN));
@@ -110,7 +110,7 @@ app.delete('/api/v1/orders/twap/:id', retired(CLIENT_SIDE));
 app.post('/api/v1/orders/:orderId/cancel-conditional', retired(CLIENT_SIDE));
 app.post('/api/v1/orders/cancel-all/:address', retired(CLIENT_SIDE));
 app.delete('/api/v1/orders/:orderId', retired(CLIENT_SIDE));
-const NO_KEYS = 'Retired: no API key is needed — every read is public (600 req/min per IP) and every write is a wallet-signed transaction to the chain.';
+const NO_KEYS = 'Retired: no API key is needed. Every read is public (600 req/min per IP) and every write is a wallet-signed transaction to the chain.';
 app.post('/api/v1/api-keys', retired(NO_KEYS));
 app.delete('/api/v1/api-keys/:id', retired(NO_KEYS));
 // Roadmap previews: reads stay, unsigned writes answer 410 unless PREVIEW_WRITES=1.
@@ -394,7 +394,7 @@ async function seedCompetitions() {
   await pool.query(
     `INSERT INTO competitions (name, description, comp_type, start_at, end_at, prize_pool, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    ['ROI Sprint', 'Maximize your return on investment. Starts next week — deposit required to enter.', 'pnl', futureStart.toISOString(), futureEnd.toISOString(), 50000, 'upcoming']
+    ['ROI Sprint', 'Maximize your return on investment. Starts next week. Deposit required to enter.', 'pnl', futureStart.toISOString(), futureEnd.toISOString(), 50000, 'upcoming']
   );
   console.log('[api] Seeded 3 competitions');
 }

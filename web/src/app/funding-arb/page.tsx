@@ -80,7 +80,7 @@ export default function FundingArbPage() {
         <div className="bg-surface border border-border rounded-xl p-4 text-center">
           <p className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1">Best Annualized</p>
           <p className="text-xl font-bold text-green font-mono">
-            {sortedOpps.length > 0 ? formatNumber(sortedOpps[0].annualized, 1) + '%' : '—'}
+            {sortedOpps.length > 0 ? formatNumber(sortedOpps[0].annualized, 1) + '%' : '-'}
           </p>
         </div>
       </div>

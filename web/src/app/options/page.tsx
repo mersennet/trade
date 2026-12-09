@@ -111,7 +111,7 @@ export default function OptionsPage() {
         <div className="text-[12px] leading-relaxed">
           <span className="text-yellow font-semibold">Preview &middot; Not yet on-chain.</span>{' '}
           <span className="text-foreground/80">
-            Options trading is simulated for UX testing — no tokens move from your wallet and
+            Options trading is simulated for UX testing: no tokens move from your wallet and
             positions are not settled on-chain.
           </span>
         </div>
@@ -193,20 +193,20 @@ export default function OptionsPage() {
                         className="py-2 font-mono text-green cursor-pointer hover:text-green/80"
                         onClick={() => { if (call) { setSelectedContract(call); setOrderPrice(call.mark_price.toString()); } }}
                       >
-                        {call ? formatPrice(call.mark_price) : '—'}
+                        {call ? formatPrice(call.mark_price) : '-'}
                       </td>
-                      <td className="py-2 text-right font-mono text-foreground/60">{call ? (call.iv * 100).toFixed(1) + '%' : '—'}</td>
-                      <td className="py-2 text-right font-mono text-cyan">{cg ? cg.delta.toFixed(3) : '—'}</td>
+                      <td className="py-2 text-right font-mono text-foreground/60">{call ? (call.iv * 100).toFixed(1) + '%' : '-'}</td>
+                      <td className="py-2 text-right font-mono text-cyan">{cg ? cg.delta.toFixed(3) : '-'}</td>
                       <td className="py-2"></td>
                       <td className="py-2 text-center font-mono font-bold text-foreground">{formatPrice(strike)}</td>
                       <td className="py-2"></td>
-                      <td className="py-2 font-mono text-cyan">{pg ? pg.delta.toFixed(3) : '—'}</td>
-                      <td className="py-2 font-mono text-foreground/60">{put ? (put.iv * 100).toFixed(1) + '%' : '—'}</td>
+                      <td className="py-2 font-mono text-cyan">{pg ? pg.delta.toFixed(3) : '-'}</td>
+                      <td className="py-2 font-mono text-foreground/60">{put ? (put.iv * 100).toFixed(1) + '%' : '-'}</td>
                       <td
                         className="py-2 text-right font-mono text-red cursor-pointer hover:text-red/80"
                         onClick={() => { if (put) { setSelectedContract(put); setOrderPrice(put.mark_price.toString()); } }}
                       >
-                        {put ? formatPrice(put.mark_price) : '—'}
+                        {put ? formatPrice(put.mark_price) : '-'}
                       </td>
                     </tr>
                   );
@@ -240,7 +240,7 @@ export default function OptionsPage() {
                     return (
                       <div key={k} className="bg-surface-2 rounded-lg p-2 text-center">
                         <p className="text-[9px] text-dim uppercase tracking-wider">{k}</p>
-                        <p className="text-xs font-mono text-cyan">{typeof v === 'number' ? v.toFixed(4) : '—'}</p>
+                        <p className="text-xs font-mono text-cyan">{typeof v === 'number' ? v.toFixed(4) : '-'}</p>
                       </div>
                     );
                   })}

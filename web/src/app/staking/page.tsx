@@ -168,7 +168,7 @@ export default function StakingPage() {
           Delegate MRSN to a validator and earn a share of the rewards it earns in
           every block, minus the validator&apos;s commission. Undelegating starts a
           ~4 hour unbonding period before the principal is withdrawable.
-          Delegation is native to the chain — no contracts, no custodians.
+          Delegation is native to the chain: no contracts, no custodians.
           {!isConnected && <> Run a node? Connect its operator wallet to see your node, add self-stake or unregister.</>}
         </p>
       </div>
@@ -181,7 +181,7 @@ export default function StakingPage() {
         <StatTile label="Claimable rewards" value={`${fmtMrsnWei(totalPending, 6)} MRSN`} valueClass={totalPending > 0n ? 'text-green' : undefined} />
         <StatTile
           label="Unbonding"
-          value={unbonding ? `${fmtMrsnWei(unbonding.total)} MRSN` : '—'}
+          value={unbonding ? `${fmtMrsnWei(unbonding.total)} MRSN` : '-'}
           valueClass={unbonding && BigInt(unbonding.withdrawable) > 0n ? 'text-yellow' : undefined}
         />
       </div>
@@ -234,7 +234,7 @@ export default function StakingPage() {
             {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-3 py-8 text-center text-dim">
-                  {loadError ? 'Could not reach the network — retrying automatically…' : 'No validators found.'}
+                  {loadError ? 'Could not reach the network. Retrying automatically…' : 'No validators found.'}
                 </td>
               </tr>
             )}
@@ -296,7 +296,7 @@ export default function StakingPage() {
                           title={m === 'delegate' ? 'Whole wallet balance minus a little gas' : 'Everything you have delegated here'}
                           onClick={() => {
                             const v = m === 'delegate' ? maxSpendable(walletBalance) : weiToMrsn(r.myDelegation, 6);
-                            if (!v || v === '0') { toast(m === 'delegate' ? 'No MRSN in this wallet to delegate — claim from the faucet first' : 'Nothing delegated to this validator', 'error'); return; }
+                            if (!v || v === '0') { toast(m === 'delegate' ? 'No MRSN in this wallet to delegate. Claim from the faucet first' : 'Nothing delegated to this validator', 'error'); return; }
                             setAmounts((s) => ({ ...s, [r.address]: v }));
                           }}
                           className="absolute right-1 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider text-primary hover:bg-primary/10"
@@ -314,7 +314,7 @@ export default function StakingPage() {
                           }
                           const n = Number(amt);
                           if (m === 'delegate' && walletBalance !== null && n + 0.001 > walletBalance) {
-                            toast(`You have ${walletBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet — you can delegate at most ${Math.max(0, Math.floor(walletBalance - 0.001)).toLocaleString()} (keep a little for gas; the faucet gives 1,001 an hour)`, 'error');
+                            toast(`You have ${walletBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })} MRSN in this wallet: you can delegate at most ${Math.max(0, Math.floor(walletBalance - 0.001)).toLocaleString()} (keep a little for gas; the faucet gives 1,001 an hour)`, 'error');
                             return;
                           }
                           if (m === 'undelegate' && n > Number(BigInt(r.myDelegation)) / 1e18 + 1e-9) {
@@ -354,22 +354,22 @@ export default function StakingPage() {
           {(loading || rows.length > 0) && (
             <tfoot>
               <tr className="border-t-2 border-border bg-surface-2/40">
-                <td className="px-3 py-3 text-xs font-semibold text-foreground">Grand total <span className="text-dim font-normal">· {loading ? '—' : rows.length} validators{activeCount != null && ` (${activeCount} active)`}</span></td>
+                <td className="px-3 py-3 text-xs font-semibold text-foreground">Grand total <span className="text-dim font-normal">· {loading ? '-' : rows.length} validators{activeCount != null && ` (${activeCount} active)`}</span></td>
                 <td className="px-3 py-3 text-right font-mono tabular-nums font-semibold" title="Grand total staked (MRSN)">
-                  {loading ? '—' : fmtMrsnWei(rows.reduce((s, r) => s + BigInt(r.selfStake), 0n), 2, true)}
+                  {loading ? '-' : fmtMrsnWei(rows.reduce((s, r) => s + BigInt(r.selfStake), 0n), 2, true)}
                   <div className="text-[10px] text-dim font-normal">staked (MRSN)</div>
                 </td>
                 <td className="px-3 py-3 text-right font-mono tabular-nums font-semibold" title="Grand total delegated (MRSN)">
-                  {loading ? '—' : fmtMrsnWei(rows.reduce((s, r) => s + BigInt(r.delegatedTotal), 0n), 2, true)}
+                  {loading ? '-' : fmtMrsnWei(rows.reduce((s, r) => s + BigInt(r.delegatedTotal), 0n), 2, true)}
                   <div className="text-[10px] text-dim font-normal">delegated (MRSN)</div>
                 </td>
                 <td className="px-3 py-3" />
                 <td className={cn('px-3 py-3 text-right font-mono tabular-nums font-semibold', totalMine > 0n && 'text-primary')} title="Your total delegation (MRSN)">
-                  {loading ? '—' : fmtMrsnWei(totalMine, 2, true)}
+                  {loading ? '-' : fmtMrsnWei(totalMine, 2, true)}
                   <div className="text-[10px] text-dim font-normal">yours (MRSN)</div>
                 </td>
                 <td className={cn('px-3 py-3 text-right font-mono tabular-nums font-semibold', totalPending > 0n && 'text-green')} title="Your claimable rewards (MRSN)">
-                  {loading ? '—' : fmtMrsnWei(totalPending, 6, true)}
+                  {loading ? '-' : fmtMrsnWei(totalPending, 6, true)}
                   <div className="text-[10px] text-dim font-normal">claimable (MRSN)</div>
                 </td>
                 <td className="px-3 py-3" />
