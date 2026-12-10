@@ -147,6 +147,8 @@ interface AppState {
   sizeUnit: 'base' | 'usd';
   /** Order form: the order type shown in the third slot of the type row (remembered). */
   orderTypeSlot: 'stop' | 'trailing' | 'scale' | 'twap';
+  /** Trade screen (desktop): the positions panel is folded down to its tab bar (remembered). */
+  bottomPanelFolded: boolean;
   showSettings: boolean;
   paperMode: boolean;
   tradeMode: 'perps' | 'spot';
@@ -191,6 +193,7 @@ interface AppState {
   setSlippage: (v: number) => void;
   setSizeUnit: (u: 'base' | 'usd') => void;
   setOrderTypeSlot: (t: 'stop' | 'trailing' | 'scale' | 'twap') => void;
+  setBottomPanelFolded: (v: boolean) => void;
   setShowSettings: (v: boolean) => void;
   setPaperMode: (v: boolean) => void;
   setTradeMode: (m: 'perps' | 'spot') => void;
@@ -262,6 +265,7 @@ export const useStore = create<AppState>()(
       slippage: 0.5,
       sizeUnit: 'base',
       orderTypeSlot: 'stop',
+      bottomPanelFolded: false,
       showSettings: false,
       paperMode: false,
       tradeMode: 'perps',
@@ -312,6 +316,7 @@ export const useStore = create<AppState>()(
       setSlippage: (slippage) => set({ slippage }),
       setSizeUnit: (sizeUnit) => set({ sizeUnit }),
       setOrderTypeSlot: (orderTypeSlot) => set({ orderTypeSlot }),
+      setBottomPanelFolded: (bottomPanelFolded) => set({ bottomPanelFolded }),
       setShowSettings: (showSettings) => set({ showSettings }),
       setPaperMode: (paperMode) => set({ paperMode }),
       setTradeMode: (tradeMode) => set({ tradeMode }),
@@ -364,6 +369,7 @@ export const useStore = create<AppState>()(
         slippage: state.slippage,
         sizeUnit: state.sizeUnit,
         orderTypeSlot: state.orderTypeSlot,
+        bottomPanelFolded: state.bottomPanelFolded,
         paperMode: state.paperMode,
         brackets: state.brackets,
         conditionals: state.conditionals,

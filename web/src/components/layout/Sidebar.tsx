@@ -102,21 +102,37 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
 export default function Sidebar() {
   const pathname = usePathname();
   const { t } = useTranslation();
+  // On the trade screen the menu is an icon rail at every desktop width, so the
+  // chart keeps the room. Pointing at it, or reaching it with the keyboard,
+  // opens the labelled menu over the page: nothing is pushed aside, and the
+  // icons stay where they are (the labels appear beside them).
+  const rail = pathname === '/trade' || pathname.startsWith('/trade/');
+  const reveal = 'opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/nav:opacity-100 group-hover/nav:delay-100 group-has-[:focus-visible]/nav:opacity-100';
 
   return (
-    <aside className="hidden md:flex flex-col h-screen bg-surface border-r border-border fixed left-0 top-0 z-40 w-[52px] xl:w-[180px] transition-all duration-200">
-      <div className="h-12 border-b border-border flex items-center justify-center xl:justify-start gap-2 px-2 xl:px-3 shrink-0">
-        <Link href="/trade" className="flex items-center gap-2 group">
+    <aside
+      data-nav-rail={rail ? '' : undefined}
+      className={cn(
+        'hidden md:flex flex-col h-screen bg-surface border-r border-border fixed left-0 top-0 z-40 w-[52px]',
+        rail
+          ? 'group/nav overflow-hidden transition-[width,box-shadow] duration-150 motion-reduce:transition-none hover:w-[180px] hover:delay-100 hover:shadow-xl has-[:focus-visible]:w-[180px] has-[:focus-visible]:shadow-xl'
+          : 'xl:w-[180px] transition-all duration-200',
+      )}
+    >
+      <div className={cn('h-12 border-b border-border flex items-center gap-2 shrink-0', rail ? 'px-[10px]' : 'justify-center xl:justify-start px-2 xl:px-3')}>
+        <Link href="/trade" aria-label="Mersennet Trade" className="flex items-center gap-2 group">
           <Image src="/logo.png" alt="Mersennet Trade" width={30} height={30} className="shrink-0 drop-shadow-[0_0_10px_rgba(43,217,106,0.35)]" priority />
-          <span className="hidden xl:block font-extrabold text-primary-bright tracking-[0.08em] text-[12px] crt-glow">MERSENNET</span>
+          <span className={cn('font-extrabold text-primary-bright tracking-[0.08em] text-[12px] crt-glow', rail ? cn('whitespace-nowrap', reveal) : 'hidden xl:block')}>MERSENNET</span>
         </Link>
       </div>
 
       {/* One list, three groups. "More" keeps its place at the bottom of the
           column; pb-7 keeps the last item clear of the fixed 24px status line.
           The headings show with the labels (xl and up); the icon-only rail
-          separates the groups with a hairline instead. */}
-      <nav aria-label="Main" className="flex-1 min-h-0 overflow-y-auto flex flex-col px-1.5 xl:px-2 pt-1 pb-7">
+          separates the groups with a hairline instead (so does the trade
+          screen's rail when it opens: a heading appearing there would move the
+          icons under the pointer). */}
+      <nav aria-label="Main" className={cn('flex-1 min-h-0 overflow-y-auto flex flex-col pt-1 pb-7', rail ? 'px-1.5 overflow-x-hidden' : 'px-1.5 xl:px-2')}>
         {NAV_GROUPS.map((group, gi) => {
           const last = gi === NAV_GROUPS.length - 1;
           return (
@@ -126,10 +142,10 @@ export default function Sidebar() {
               aria-labelledby={`nav-group-${group.id}`}
               className={cn('space-y-0.5', last && 'mt-auto')}
             >
-              <div className={cn(gi > 0 && 'border-t border-border mt-1.5', gi > 0 && !last && 'xl:border-t-0 xl:mt-0')}>
+              <div className={cn(gi > 0 && 'border-t border-border mt-1.5', gi > 0 && !last && !rail && 'xl:border-t-0 xl:mt-0', rail && gi > 0 && 'mb-1.5')}>
                 <p
                   id={`nav-group-${group.id}`}
-                  className="sr-only xl:not-sr-only xl:block xl:px-3 xl:pt-3 xl:pb-1 text-[0.75rem] font-medium text-dim select-none"
+                  className={cn('text-[0.75rem] font-medium text-dim select-none', rail ? 'sr-only' : 'sr-only xl:not-sr-only xl:block xl:px-3 xl:pt-3 xl:pb-1')}
                 >{group.label}</p>
               </div>
               {group.items.map((item) => {
@@ -140,16 +156,18 @@ export default function Sidebar() {
                     key={item.href}
                     href={item.href}
                     title={label}
+                    aria-label={label}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex items-center justify-center xl:justify-start gap-2.5 px-0 xl:px-3 py-2 text-[13px] font-medium transition-all duration-200',
+                      'flex items-center gap-2.5 py-2 text-[13px] font-medium transition-colors duration-200',
+                      rail ? 'justify-start pl-[10px] pr-3' : 'justify-center xl:justify-start px-0 xl:px-3',
                       active
                         ? 'bg-[var(--primary-dim)] text-primary-bright'
                         : 'text-muted hover:text-foreground hover:bg-surface-2'
                     )}
                   >
                     <span className={cn('w-5 flex items-center justify-center shrink-0', active && 'text-primary-bright')}>{item.icon}</span>
-                    <span className="hidden xl:block truncate">{label}</span>
+                    <span className={rail ? cn('whitespace-nowrap', reveal) : 'hidden xl:block truncate'}>{label}</span>
                   </Link>
                 );
               })}

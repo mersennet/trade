@@ -14,7 +14,12 @@ import { AGENT_GAS_TOPUP_MRSN } from '@/lib/agent';
 
 type Tab = 'positions' | 'orders' | 'trades' | 'history';
 
-export default function PositionsTable() {
+/**
+ * `folded` / `onFoldChange` (the desktop trade screen passes them): the tab bar
+ * gets a control that folds the panel down to that bar, and in a panel wide
+ * enough each position takes one line instead of two.
+ */
+export default function PositionsTable({ folded = false, onFoldChange }: { folded?: boolean; onFoldChange?: (folded: boolean) => void } = {}) {
   const { market, positions, orders, setPositions, setOrders, tickers, pendingOrders, removePendingOrder } = useStore();
   const { address, isConnected, connect, provider } = useWallet();
   const { toast } = useToast();
@@ -465,6 +470,11 @@ export default function PositionsTable() {
     >Close</button>
   );
 
+  // Position cells: the two-line pairs (entry over mark, PnL over ROE) sit on
+  // one line where the panel is a size container at least 1040 px wide.
+  const cellY = 'py-2 @min-[1040px]:py-1.5';
+  const pairRow = '@min-[1040px]:flex @min-[1040px]:items-baseline @min-[1040px]:justify-end @min-[1040px]:gap-1.5';
+
   const TABS: { key: Tab; label: string; count?: number }[] = [
     { key: 'positions', label: 'Positions', count: filteredPositions.length },
     { key: 'orders', label: 'Orders', count: filteredOrders.length + myConditionals.length },
@@ -479,7 +489,7 @@ export default function PositionsTable() {
           {TABS.map((t) => (
             <button
               key={t.key}
-              onClick={() => setTab(t.key)}
+              onClick={() => { setTab(t.key); if (folded) onFoldChange?.(false); }}
               className={cn(
                 'px-2.5 md:px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] transition-all duration-200 whitespace-nowrap shrink-0',
                 tab === t.key ? 'bg-[var(--primary-dim)] text-primary-bright' : 'text-dim hover:text-muted'
@@ -514,11 +524,27 @@ export default function PositionsTable() {
               Export
             </button>
           )}
+          {onFoldChange && (
+            <button
+              type="button"
+              data-fold-toggle
+              onClick={() => onFoldChange(!folded)}
+              aria-expanded={!folded}
+              aria-label={folded ? 'Open the positions panel' : 'Fold the positions panel'}
+              title={folded ? 'Open the panel' : 'Fold the panel down to this bar'}
+              className="w-7 h-7 flex items-center justify-center rounded text-dim hover:text-foreground hover:bg-surface-2 transition-colors"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cn(folded && 'rotate-180')}>
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* overflow-x-auto: a table wider than the panel scrolls sideways inside it, never the page. Positions are cards on a phone. */}
-      <div className="flex-1 overflow-y-auto overflow-x-auto">
+      {/* overflow-x-auto: a table wider than the panel scrolls sideways inside it, never the page. Positions are cards on a phone.
+          On the desktop trade screen the panel is a size container: from 1040 px of width a position is one line. */}
+      <div className={cn('flex-1 overflow-y-auto overflow-x-auto', onFoldChange && '@container', folded && 'hidden')}>
         {tab === 'positions' && (
           loading ? (
             <SkeletonRows rows={3} />
@@ -530,8 +556,8 @@ export default function PositionsTable() {
               <thead><tr className="text-dim text-[10px] border-b border-border">
                 <th className="text-left pl-3 pr-1.5 py-2 font-medium">Market</th>
                 <th className="text-right px-1.5 py-2 font-medium">Size</th>
-                <th className="text-right px-1.5 py-2 font-medium leading-tight">Entry<br />Mark</th>
-                <th className="text-right px-1.5 py-2 font-medium leading-tight" title={ROE_HINT}>PnL<br />ROE</th>
+                <th className="text-right px-1.5 py-2 font-medium leading-tight">Entry<br className="@min-[1040px]:hidden" /><span className="hidden @min-[1040px]:inline"> / </span>Mark</th>
+                <th className="text-right px-1.5 py-2 font-medium leading-tight" title={ROE_HINT}>PnL<br className="@min-[1040px]:hidden" /><span className="hidden @min-[1040px]:inline"> / </span>ROE</th>
                 <th className="text-right px-1.5 py-2 font-medium" title={MARGIN_HINT}>Margin</th>
                 <th className="text-right px-1.5 py-2 font-medium">Liq. price</th>
                 <th className="text-right px-1.5 py-2 font-medium">TP/SL</th>
@@ -553,35 +579,43 @@ export default function PositionsTable() {
                   return (
                     <Fragment key={p.marketId ?? i}>
                     <tr className="group border-b border-border/30 hover:bg-surface-2/50 transition-colors">
-                      <td className="pl-3 pr-1.5 py-2 whitespace-nowrap">
-                        <div className="text-foreground font-semibold">{p.symbol}</div>
-                        <div className="text-[10px]">{sideTag(v.size, p.leverage)}</div>
+                      <td className={cn('pl-3 pr-1.5 whitespace-nowrap', cellY)}>
+                        <div className="@min-[1040px]:flex @min-[1040px]:items-baseline @min-[1040px]:gap-2.5">
+                          <div className="text-foreground font-semibold">{p.symbol}</div>
+                          <div className="text-[10px]">{sideTag(v.size, p.leverage)}</div>
+                        </div>
                       </td>
-                      <td className={cn('px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap', v.size > 0 ? 'text-green' : 'text-red')}>
+                      <td className={cn('px-1.5 text-right font-mono tabular-nums whitespace-nowrap', cellY, v.size > 0 ? 'text-green' : 'text-red')}>
                         {fmtSize(v.size)}
                       </td>
-                      <td className="px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        <div className="text-foreground/70">{formatPrice(v.entry)}</div>
-                        <div className="text-foreground/70">{formatPrice(v.mark)}</div>
+                      <td className={cn('px-1.5 text-right font-mono tabular-nums whitespace-nowrap', cellY)}>
+                        <div className={pairRow}>
+                          <div className="text-foreground/70">{formatPrice(v.entry)}</div>
+                          <span className="hidden @min-[1040px]:inline text-dim" aria-hidden>/</span>
+                          <div className="text-foreground/70">{formatPrice(v.mark)}</div>
+                        </div>
                       </td>
-                      <td className={cn('px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap', v.pnl >= 0 ? 'text-green' : 'text-red')} title={ROE_HINT}>
-                        <div className="font-semibold">{fmtPnl(v.pnl)}</div>
-                        <div>{fmtRoe(v.roe)}</div>
+                      <td className={cn('px-1.5 text-right font-mono tabular-nums whitespace-nowrap', cellY, v.pnl >= 0 ? 'text-green' : 'text-red')} title={ROE_HINT}>
+                        <div className={pairRow}>
+                          <div className="font-semibold">{fmtPnl(v.pnl)}</div>
+                          <span className="hidden @min-[1040px]:inline text-dim" aria-hidden>/</span>
+                          <div>{fmtRoe(v.roe)}</div>
+                        </div>
                       </td>
-                      <td className="px-1.5 py-2 text-right text-foreground/70 font-mono tabular-nums whitespace-nowrap" title={MARGIN_HINT}>
+                      <td className={cn('px-1.5 text-right text-foreground/70 font-mono tabular-nums whitespace-nowrap', cellY)} title={MARGIN_HINT}>
                         {v.margin > 0 ? formatNumber(v.margin, 2) : '-'}
                       </td>
-                      <td className="px-1.5 py-2 text-right text-yellow/70 font-mono tabular-nums">
-                        {v.liq > 0 ? formatPrice(v.liq) : noLiq('max-w-[4.5rem] text-right leading-tight')}
+                      <td className={cn('px-1.5 text-right text-yellow/70 font-mono tabular-nums', cellY)}>
+                        {v.liq > 0 ? formatPrice(v.liq) : noLiq('max-w-[4.5rem] @min-[1040px]:max-w-none @min-[1040px]:whitespace-nowrap text-right leading-tight')}
                       </td>
-                      <td className="px-1.5 py-2 text-right">{tpslCell(p)}</td>
-                      <td className="px-1.5 py-2 text-right">
+                      <td className={cn('px-1.5 text-right', cellY)}>{tpslCell(p)}</td>
+                      <td className={cn('px-1.5 text-right', cellY)}>
                         <div className="flex items-center gap-1 justify-end">
                           {shareButton(p, v)}
                           {partialButtons(p)}
                         </div>
                       </td>
-                      <td className="sticky right-0 bg-surface group-hover:bg-surface-2 transition-colors pl-1.5 pr-3 py-2 text-right">
+                      <td className={cn('sticky right-0 bg-surface group-hover:bg-surface-2 transition-colors pl-1.5 pr-3 text-right', cellY)}>
                         {closeButton(p)}
                       </td>
                     </tr>
