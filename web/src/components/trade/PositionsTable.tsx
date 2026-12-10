@@ -21,7 +21,7 @@ type Tab = 'positions' | 'orders' | 'trades' | 'history';
  */
 export default function PositionsTable({ folded = false, onFoldChange }: { folded?: boolean; onFoldChange?: (folded: boolean) => void } = {}) {
   const { market, positions, orders, setPositions, setOrders, tickers, pendingOrders, removePendingOrder } = useStore();
-  const { address, isConnected, connect, provider } = useWallet();
+  const { address, isConnected, provider } = useWallet();
   const { toast } = useToast();
   const [tab, setTab] = useState<Tab>('positions');
   const [trades, setTrades] = useState<Trade[]>([]);
@@ -45,6 +45,85 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
   const removeBracket = useStore((s) => s.removeBracket);
   const oneClickOn = useStore((s) => s.oneClickEnabled && !!s.sessionKey);
   const closeSigner = oneClickOn ? 'signed by your one-click key, no wallet popup' : 'confirm in your wallet; turn on one-click trading in Settings to skip the popup';
+
+  // Share after a good close. A closing order that was signed and mined is
+  // watched until the position is seen smaller or gone; if the part that
+  // closed was in profit, one line offers the share card. The figure is the
+  // position's PnL as last shown before the fill, scaled to the part closed.
+  // A loss, a refusal in the wallet or an order that did not fill: no line.
+  type CardFacts = { symbol: string; isLong: boolean; leverage?: number; entry: number; mark: number; pnl: number };
+  const [watchedCloses, setWatchedCloses] = useState<(CardFacts & { marketId: number; sizeBefore: number; id: number })[]>([]);
+  const [closedWin, setClosedWin] = useState<CardFacts | null>(null);
+  const [seenPositions, setSeenPositions] = useState(positions);
+  if (seenPositions !== positions) {
+    setSeenPositions(positions);
+    if (watchedCloses.length > 0) {
+      const still: typeof watchedCloses = [];
+      let win: CardFacts | null = null;
+      for (const w of watchedCloses) {
+        const now = positions.find((p) => p.marketId === w.marketId);
+        const sizeNow = now ? Math.abs(Number(now.size)) : 0;
+        if (now && sizeNow >= w.sizeBefore) {
+          // Not filled yet: keep the freshest figures.
+          still.push({ ...w, pnl: now.unrealizedPnl ?? w.pnl, mark: now.markPrice || w.mark });
+          continue;
+        }
+        const pnl = w.pnl * ((w.sizeBefore - sizeNow) / w.sizeBefore);
+        if (pnl >= 0.005) win = { symbol: w.symbol, isLong: w.isLong, leverage: w.leverage, entry: w.entry, mark: w.mark, pnl };
+      }
+      setWatchedCloses(still);
+      if (win) setClosedWin(win);
+    }
+  }
+  // The offer does not outstay its moment.
+  useEffect(() => {
+    if (!closedWin) return;
+    const t = setTimeout(() => setClosedWin(null), 120_000);
+    return () => clearTimeout(t);
+  }, [closedWin]);
+
+  // The wallet's referral link, if it has one: any of its builder codes as
+  // ?ref= (the referrals page reads it the same way). Asked for once per
+  // wallet, when a card is first made.
+  const referral = useRef<{ address: string; url: string | null } | null>(null);
+  const myReferralUrl = async (): Promise<string | null> => {
+    if (!address) return null;
+    if (referral.current?.address === address) return referral.current.url;
+    try {
+      const code = (await api.getBuilderCodesByOwner(address)).codes?.[0]?.code;
+      const url = code ? `https://trade.mersennet.com/?ref=${encodeURIComponent(code)}` : null;
+      referral.current = { address, url };
+      return url;
+    } catch {
+      return null; // not remembered: the next card asks again
+    }
+  };
+  // Branded PnL card (PNG download): every shared screenshot carries Mersennet
+  // branding, and the sharer's referral link when they have one.
+  const shareCard = async (c: CardFacts) => {
+    const referralUrl = await myReferralUrl();
+    try {
+      const { downloadShareCard } = await import('@/lib/shareCard');
+      const pnlPct = c.entry > 0 ? ((c.mark - c.entry) / c.entry) * 100 * (c.isLong ? 1 : -1) * (c.leverage || 1) : 0;
+      await downloadShareCard({
+        symbol: c.symbol,
+        isLong: c.isLong,
+        leverage: c.leverage,
+        entryPrice: c.entry,
+        markPrice: c.mark,
+        pnl: c.pnl,
+        pnlPct,
+        referralUrl: referralUrl ?? undefined,
+      });
+      toast('Share card downloaded', 'success');
+    } catch {
+      // Fallback: plain text to clipboard.
+      const pnlText = Math.abs(c.pnl) < 0.005 ? '0.00' : `${c.pnl > 0 ? '+' : ''}${formatNumber(c.pnl, 2)}`;
+      const text = `${c.isLong ? 'Long' : 'Short'} ${c.symbol} | Entry: $${formatPrice(c.entry)} | PnL: ${pnlText} | Mersennet Trade${referralUrl ? ` | ${referralUrl}` : ''}`;
+      navigator.clipboard.writeText(text);
+      toast('Trade copied to clipboard', 'info');
+    }
+  };
 
   // Reset the loading skeleton when the wallet disconnects (render-time
   // adjust, not an effect setState).
@@ -86,6 +165,9 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
   if (prevAddress !== address) {
     setPrevAddress(address);
     setOrderHistory([]);
+    // Another wallet's positions list says nothing about this wallet's closes.
+    setWatchedCloses([]);
+    setClosedWin(null);
   }
   useEffect(() => {
     if (!address) return;
@@ -222,6 +304,17 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
       if (useAppStore.getState().soundEnabled) playSound('fill');
       if (fraction >= 1) {
         for (const ms of [5_000, 14_000]) setTimeout(() => { void pruneClosedBrackets(address, pos.marketId); }, ms);
+      }
+      // Watch for the fill: a profit gets the share offer (see watchedCloses above).
+      if (fullSize > 0) {
+        const id = Date.now();
+        const entry = Number(pos.entryPrice);
+        setWatchedCloses((list) => [
+          ...list.filter((w) => w.marketId !== pos.marketId),
+          { id, marketId: pos.marketId, sizeBefore: fullSize, symbol: pos.symbol, isLong: Number(pos.size) > 0, leverage: pos.leverage, entry, mark: pos.markPrice || mark || entry, pnl: pos.unrealizedPnl || 0 },
+        ]);
+        // An order that never fills (the book moved away) is forgotten.
+        setTimeout(() => setWatchedCloses((list) => list.filter((w) => w.id !== id)), 90_000);
       }
       return 'sent';
     } catch (e) {
@@ -420,29 +513,7 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
   );
   const shareButton = (p: typeof positions[0], v: Row) => (
     <button
-      onClick={async () => {
-        // Branded PnL card (PNG download): every shared screenshot carries
-        // Mersennet branding.
-        try {
-          const { downloadShareCard } = await import('@/lib/shareCard');
-          const pnlPct = v.entry > 0 ? ((v.mark - v.entry) / v.entry) * 100 * (v.size >= 0 ? 1 : -1) * (p.leverage || 1) : 0;
-          await downloadShareCard({
-            symbol: p.symbol,
-            isLong: v.size >= 0,
-            leverage: p.leverage,
-            entryPrice: v.entry,
-            markPrice: v.mark,
-            pnl: v.pnl,
-            pnlPct,
-          });
-          toast('Share card downloaded', 'success');
-        } catch {
-          // Fallback: plain text to clipboard.
-          const text = `${v.size >= 0 ? 'Long' : 'Short'} ${p.symbol} | Entry: $${formatPrice(v.entry)} | PnL: ${fmtPnl(v.pnl)} | Mersennet Trade`;
-          navigator.clipboard.writeText(text);
-          toast('Trade copied to clipboard', 'info');
-        }
-      }}
+      onClick={() => { void shareCard({ symbol: p.symbol, isLong: v.size >= 0, leverage: p.leverage, entry: v.entry, mark: v.mark, pnl: v.pnl }); }}
       className="px-1.5 py-1 text-[10px] text-dim hover:text-primary transition-colors rounded"
       title="Download shareable PnL card"
       aria-label={`Share ${p.symbol} trade as image`}
@@ -541,6 +612,27 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
           )}
         </div>
       </div>
+
+      {closedWin && !folded && (
+        <div role="status" data-testid="share-offer" className="flex items-center gap-2 pl-3 pr-1.5 py-1.5 border-b border-border bg-surface-2 text-[13px] shrink-0">
+          <span className="flex-1 min-w-0 text-foreground" title={`${closedWin.symbol} ${closedWin.isLong ? 'long' : 'short'}`}>
+            Closed with <span className="text-green"><span className="font-mono">+{formatNumber(closedWin.pnl, 2)}</span> MRSN</span>. Share it?
+          </span>
+          <button
+            type="button"
+            onClick={() => { const c = closedWin; setClosedWin(null); void shareCard(c); }}
+            className="px-2.5 py-1 rounded-md bg-primary/15 text-primary text-[12px] font-medium hover:bg-primary/25 transition-colors whitespace-nowrap"
+          >Share card</button>
+          <button
+            type="button"
+            onClick={() => setClosedWin(null)}
+            aria-label="Dismiss the share offer"
+            className="w-7 h-7 flex items-center justify-center rounded text-dim hover:text-foreground hover:bg-surface-3 transition-colors"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+          </button>
+        </div>
+      )}
 
       {/* overflow-x-auto: a table wider than the panel scrolls sideways inside it, never the page. Positions are cards on a phone.
           On the desktop trade screen the panel is a size container: from 1040 px of width a position is one line. */}
@@ -690,7 +782,7 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
               hint={isConnected ? 'Place your first order to open a position' : 'Connect a wallet to see your positions, margin and P&L'}
               action={!isConnected ? (
                 <button
-                  onClick={() => { connect().catch(() => {}); }}
+                  onClick={() => useAppStore.getState().requestConnect()}
                   className="px-4 h-7 premium-gradient text-black rounded-lg text-[11px] font-semibold transition-all hover:brightness-110"
                 >
                   Connect Wallet
