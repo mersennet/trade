@@ -121,7 +121,7 @@ for (const p of ['governance', 'market-listing', 'competitions', 'whales', 'otc'
 app.use('/api/v1/markets', marketsRouter);
 // Alias of /api/v1/markets/tickers: every listed market's ticker in one response.
 app.get('/api/v1/tickers', marketsRouter.handleTickers);
-// The published description of the public read endpoints (api/openapi.json).
+// The published description of the public read endpoints (api/src/openapi.json).
 app.use('/api/v1', require('./src/routes/openapi'));
 app.use('/api/v1/candles', candlesRouter);
 app.use('/api/v1/trades', tradesRouter);

@@ -1,4 +1,4 @@
-// api/openapi.json, served at GET /api/v1/openapi.json: the published
+// api/src/openapi.json, served at GET /api/v1/openapi.json: the published
 // description of the public read endpoints. It must parse, hang together, and
 // describe only routes this API has (checked against the route table that
 // server.js mounts; test/support/apiProbe.js).
