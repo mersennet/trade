@@ -4,7 +4,8 @@ import { useWallet } from '@/hooks/useWallet';
 import { useToast } from '@/components/shared/Toast';
 import { api, type Trade, type Market, type LeaderboardEntry } from '@/lib/api';
 import { subscribe as subscribeWs } from '@/lib/wsHub';
-import { cn, formatPrice, formatNumber, shortenAddress } from '@/lib/utils';
+import { cn, formatPrice, formatNumber, formatPoints, shortenAddress } from '@/lib/utils';
+import { RESULT_TOOLTIP, formatDay, formatReturn, formatSigned } from '@/lib/pnl';
 
 interface TraderSettings {
   address: string;
@@ -43,6 +44,8 @@ export default function CopyTradingPage() {
 
   const [tab, setTab] = useState<'traders' | 'following' | 'activity' | 'portfolio'>('traders');
   const [traders, setTraders] = useState<LeaderboardEntry[]>([]);
+  // Set while the result history is shorter than 30 days: the day the figures are measured from.
+  const [resultSince, setResultSince] = useState<string | null>(null);
   const [followedSettings, setFollowedSettings] = useState<TraderSettings[]>([]);
   const [copyMode, setCopyMode] = useState(false);
   const [copiedTrades, setCopiedTrades] = useState<CopiedTrade[]>([]);
@@ -53,7 +56,10 @@ export default function CopyTradingPage() {
   const [markets, setMarkets] = useState<Market[]>([]);
 
   useEffect(() => {
-    api.getLeaderboard('monthly', 'pnl', 20).then((r) => setTraders(r.traders)).catch(() => {});
+    // The same figures as the leaderboard: result in MRSN and return on deposits, last 30 days.
+    api.getLeaderboard('monthly', 'pnl', 20)
+      .then((r) => { setTraders(r.traders); setResultSince(r.pnlHistoryShort && r.pnlSince ? r.pnlSince : null); })
+      .catch(() => {});
     api.getMarkets().then((r) => setMarkets(r.markets || [])).catch(() => {});
     setFollowedSettings(loadJson<TraderSettings[]>(STORAGE_KEYS.settings, []));
     setCopiedTrades(loadJson<CopiedTrade[]>(STORAGE_KEYS.log, []));
@@ -160,7 +166,6 @@ export default function CopyTradingPage() {
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [copyMode, isConnected, followedSettings, executeCopyTrade, persistSeenTrades]);
 
-  const totalPnl = copiedTrades.reduce((sum, t) => sum + t.pnl, 0);
   const totalCopied = copiedTrades.length;
   const buys = copiedTrades.filter((t) => t.side === 'buy').length;
   const sells = copiedTrades.filter((t) => t.side === 'sell').length;
@@ -256,9 +261,9 @@ export default function CopyTradingPage() {
             <thead>
               <tr className="text-dim text-[10px] uppercase tracking-wider font-medium border-b border-border">
                 <th className="text-left px-4 py-3">Trader</th>
-                <th className="text-right px-4 py-3">PnL (30d)</th>
-                <th className="text-right px-4 py-3">Win Rate</th>
-                <th className="text-right px-4 py-3">Trades</th>
+                <th className="text-right px-4 py-3 cursor-help" title={RESULT_TOOLTIP}>Result, 30d (MRSN)</th>
+                <th className="text-right px-4 py-3 cursor-help" title="The result as a percentage of everything the wallet deposited">Return on deposits</th>
+                <th className="text-right px-4 py-3 hidden sm:table-cell">Trades</th>
                 <th className="text-center px-4 py-3">Action</th>
               </tr>
             </thead>
@@ -266,11 +271,11 @@ export default function CopyTradingPage() {
               {traders.map((t) => (
                 <tr key={t.address} className="border-b border-border/50 hover:bg-surface-2 transition-colors duration-200">
                   <td className="px-4 py-3 text-foreground font-mono text-xs">{shortenAddress(t.address, 6)}</td>
-                  <td className={cn('px-4 py-3 text-right font-mono', t.pnl >= 0 ? 'text-green' : 'text-red')}>
-                    ${formatNumber(Math.abs(t.pnl))}
+                  <td className={cn('px-4 py-3 text-right font-mono', t.pnl > 0 ? 'text-green' : t.pnl < 0 ? 'text-red' : 'text-foreground/70')}>
+                    {formatSigned(t.pnl)}
                   </td>
-                  <td className="px-4 py-3 text-right text-foreground font-mono">{t.winRate}%</td>
-                  <td className="px-4 py-3 text-right text-foreground font-mono">{t.trades}</td>
+                  <td className={cn('px-4 py-3 text-right font-mono', t.pnlPct > 0 ? 'text-green' : t.pnlPct < 0 ? 'text-red' : 'text-foreground/70')}>{formatReturn(t.pnlPct)}</td>
+                  <td className="px-4 py-3 text-right text-foreground font-mono hidden sm:table-cell">{formatPoints(t.trades)}</td>
                   <td className="px-4 py-3 text-center">
                     <button
                       onClick={() => toggleFollow(t.address)}
@@ -291,6 +296,10 @@ export default function CopyTradingPage() {
               )}
             </tbody>
           </table>
+          <p className="px-4 py-2.5 text-xs text-dim border-t border-border">
+            Result: {RESULT_TOOLTIP.charAt(0).toLowerCase() + RESULT_TOOLTIP.slice(1)} The same figures as the leaderboard.
+            {resultSince && <> Measured since {formatDay(resultSince)}, when the result history starts.</>}
+          </p>
         </div>
       )}
 
@@ -423,7 +432,8 @@ export default function CopyTradingPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              { label: 'Total P&L', value: `$${formatNumber(totalPnl)}`, color: totalPnl >= 0 ? 'text-green' : 'text-red' },
+              // Copied trades are simulated entries: they have no result to add up.
+              { label: 'Traders Followed', value: followedSettings.length.toString(), color: 'text-foreground' },
               { label: 'Trades Copied', value: totalCopied.toString(), color: 'text-foreground' },
               { label: 'Buys', value: buys.toString(), color: 'text-green' },
               { label: 'Sells', value: sells.toString(), color: 'text-red' },
@@ -440,7 +450,6 @@ export default function CopyTradingPage() {
             <h3 className="text-xs font-medium text-foreground uppercase tracking-wider mb-3">Per-Trader Breakdown</h3>
             {followedSettings.length > 0 ? followedSettings.map((s) => {
               const traderTrades = copiedTrades.filter((t) => t.traderAddress.toLowerCase() === s.address.toLowerCase());
-              const traderPnl = traderTrades.reduce((sum, t) => sum + t.pnl, 0);
               return (
                 <div key={s.address} className="flex items-center justify-between py-2 border-b border-border/30 last:border-0">
                   <div className="flex items-center gap-2">
@@ -449,12 +458,7 @@ export default function CopyTradingPage() {
                     </div>
                     <span className="text-foreground font-mono text-xs">{shortenAddress(s.address)}</span>
                   </div>
-                  <div className="text-right">
-                    <p className={cn('font-mono text-xs', traderPnl >= 0 ? 'text-green' : 'text-red')}>
-                      ${formatNumber(traderPnl)}
-                    </p>
-                    <p className="text-[10px] text-dim">{traderTrades.length} trades</p>
-                  </div>
+                  <p className="text-xs text-dim"><span className="font-mono text-foreground">{traderTrades.length}</span> trades</p>
                 </div>
               );
             }) : (
@@ -468,16 +472,10 @@ export default function CopyTradingPage() {
             {copiedTrades.length > 0 ? (
               [...new Set(copiedTrades.map((t) => t.symbol))].map((symbol) => {
                 const mTrades = copiedTrades.filter((t) => t.symbol === symbol);
-                const mPnl = mTrades.reduce((sum, t) => sum + t.pnl, 0);
                 return (
                   <div key={symbol} className="flex items-center justify-between py-2 border-b border-border/30 last:border-0">
                     <span className="text-foreground text-xs font-medium">{symbol}</span>
-                    <div className="text-right">
-                      <p className={cn('font-mono text-xs', mPnl >= 0 ? 'text-green' : 'text-red')}>
-                        ${formatNumber(mPnl)}
-                      </p>
-                      <p className="text-[10px] text-dim">{mTrades.length} trades</p>
-                    </div>
+                    <p className="text-xs text-dim"><span className="font-mono text-foreground">{mTrades.length}</span> trades</p>
                   </div>
                 );
               })

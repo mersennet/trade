@@ -268,3 +268,44 @@ test('history: points oldest first, the latest snapshot in full; an absent table
   assert.deepEqual(await results.history(A, missing), { address: A, points: [], latest: null, updateMinutes: 10 });
   await assert.rejects(results.history(A, { query: async () => { throw new Error('connection refused'); } }), /connection refused/);
 });
+
+test('history window: range or since from the query string; neither is the whole history', () => {
+  const w = (q) => results.historyWindow(q, NOW);
+  assert.deepEqual(w({}), { since: null });
+  assert.deepEqual(w(undefined), { since: null });
+  assert.deepEqual(w({ range: 'all' }), { since: null });
+  assert.deepEqual(w({ range: '24h' }), { since: NOW - DAY });
+  assert.deepEqual(w({ range: '7D' }), { since: NOW - 7 * DAY });
+  assert.deepEqual(w({ range: '30d' }), { since: NOW - 30 * DAY });
+  assert.match(w({ range: '1y' }).error, /24h, 7d, 30d, all/);
+  assert.match(w({ range: 'constructor' }).error, /range must be/);
+  // since: ISO, Unix milliseconds or seconds; it wins over range; never in the future.
+  assert.deepEqual(w({ since: '2026-12-19T00:00:00Z' }), { since: Date.parse('2026-12-19T00:00:00Z') });
+  assert.deepEqual(w({ since: String(NOW - HOUR), range: '30d' }), { since: NOW - HOUR });
+  assert.deepEqual(w({ since: String((NOW - HOUR) / 1000) }), { since: NOW - HOUR });
+  assert.deepEqual(w({ since: '2027-06-01' }), { since: NOW });
+  assert.match(w({ since: 'yesterday' }).error, /since must be a time/);
+  assert.match(w({ since: ['1', '2'] }).error, /since must be a time/);
+});
+
+test('history with since: asks for the points from the baseline snapshot on and says since when', async () => {
+  const rows = [
+    { taken_at: new Date('2026-12-19T11:55:00Z'), result: 90, equity: 590, deposited: 500, withdrawn: 0 },
+    { taken_at: new Date('2026-12-20T11:50:00Z'), result: 130.5, equity: 630.5, deposited: 500, withdrawn: 0 },
+  ];
+  let seen;
+  const db = { query: async (sql, params) => { seen = { sql, params }; return { rows }; } };
+  const since = NOW - DAY;
+  const h = await results.history(A, db, { since });
+  assert.deepEqual(seen.params, [A, new Date(since).toISOString()]);
+  // The baseline: the newest snapshot taken at or before the start of the range; all of them when none is that old.
+  assert.match(seen.sql, /hour >= COALESCE\(\(SELECT hour FROM account_result_snapshots\s+WHERE address = \$1 AND hour <= \$2 AND taken_at <= \$2\s+ORDER BY hour DESC LIMIT 1\), '-infinity'::timestamptz\)/);
+  assert.equal(h.since, new Date(since).toISOString());
+  assert.deepEqual(h.points.map((p) => p.result), [90, 130.5]);
+  assert.equal(h.latest.result, 130.5);
+  // Without since: the statement and the response of before.
+  const all = await results.history(A, db);
+  assert.deepEqual(seen.params, [A]);
+  assert.ok(!('since' in all));
+  assert.doesNotMatch(seen.sql, /COALESCE/);
+});

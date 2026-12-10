@@ -64,6 +64,9 @@ export const api = {
   },
   getTrades: (marketId: number, limit = 50) =>
     apiFetch<{ trades: Trade[]; total: number }>(`/trades/${marketId}?limit=${limit}`),
+  /** A wallet's fills (as taker or maker), newest first, `limit` at most 500 per page. */
+  getUserTrades: (addr: string, limit = 50, offset = 0) =>
+    apiFetch<{ trades: Trade[]; limit: number; offset: number }>(`/trades/user/${addr}?limit=${limit}&offset=${offset}`),
   getPositions: (addr: string) => apiFetch<{ positions: Position[]; collateral: number }>(`/positions/${addr}`),
   getOrders: (addr: string) => apiFetch<{ orders: Order[] }>(`/orders/${addr}`),
   getOrderHistory: (addr: string, limit = 50) =>
@@ -118,7 +121,9 @@ export const api = {
   getAdoption: () => memo('adoption', 60_000, () => apiFetch<AdoptionStats>('/stats/adoption')),
   getNetworkFees: () => memo('network-fees', 30_000, () => apiFetch<NetworkFees>('/stats/fees')),
   getAccountSummary: (addr: string) => apiFetch<AccountSummary>(`/account/${addr}/summary`),
-  getAccountHistory: (addr: string) => apiFetch<AccountHistory>(`/account/${addr}/history`),
+  /** The whole result history, or with `range` (24h, 7d, 30d, all) the points from that range's baseline snapshot on. */
+  getAccountHistory: (addr: string, range?: ResultRange) =>
+    apiFetch<AccountHistory>(`/account/${addr}/history${range ? `?range=${range}` : ''}`),
   getRevenue: (adminKey: string) => apiFetch<RevenueReport>('/admin/revenue', { headers: { 'X-Admin-Key': adminKey } }),
   getPointsLeaderboard: (season = 1) => apiFetch<{ leaderboard: PointsEntry[] }>(`/points/leaderboard/season/${season}?limit=100`),
   getSprint: () => memo('sprint', 15_000, () => apiFetch<SprintStatus>('/points/sprint')),
@@ -280,6 +285,17 @@ export interface Market { id: number; symbol: string; base: string; quote: strin
 export interface OrderBook { bids: [number, number][]; asks: [number, number][]; }
 export interface Ticker { marketId: number; bestBid: number; bestAsk: number; markPrice: number; volume24h: number; trades24h: number; change24h?: number; oracleMarkUsd?: number; oracleAgeSec?: number; openInterest?: number | null; longAccounts?: number | null; shortAccounts?: number | null; halted?: boolean; /** Highest / lowest price traded in the last 24 h; null when nothing traded. REST ticker only: the WebSocket ticker does not carry them. */ high24h?: number | null; low24h?: number | null; }
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; trades: number; }
+/**
+ * A fill's side as `address` traded it and its role. The API's `side` is the
+ * taker's: for the maker the fill is the opposite. A wallet that filled its own
+ * order counts as the taker.
+ */
+export function walletFill(t: Pick<Trade, 'taker' | 'side'>, address: string): { side: 'buy' | 'sell'; role: 'taker' | 'maker' } {
+  const taker = String(t.taker).toLowerCase() === address.toLowerCase();
+  const takerSide = t.side === 'sell' ? 'sell' : 'buy';
+  return { side: taker ? takerSide : takerSide === 'buy' ? 'sell' : 'buy', role: taker ? 'taker' : 'maker' };
+}
+/** `side` is the taker's side. `id` and `block` arrive as strings from the API (64-bit columns). */
 export interface Trade { id: number; block: number; time: string; marketId: number; taker: string; maker: string; side: string; price: number; size: number; }
 export interface Position {
   marketId: number;
@@ -350,6 +366,8 @@ export interface LeaderboardResponse { traders: LeaderboardEntry[]; total: numbe
  * `winRate` is always "-" now: the API keeps the field for pages that still print it.
  */
 export interface LeaderboardEntry { rank: number; address: string; pnl: number; pnlPct: number; volume: number; trades: number; winRate: string; }
+/** Ranges of the result charts; also the `range` values of GET /account/:address/history. */
+export type ResultRange = '24h' | '7d' | '30d' | 'all';
 /** One hourly snapshot of a wallet's exchange result. */
 export interface ResultPoint { time: string; result: number; }
 /** GET /account/:address/history. Empty for a wallet that is not on the leaderboard. */
@@ -358,6 +376,8 @@ export interface AccountHistory {
   points: ResultPoint[];
   latest: { time: string; result: number; equity: number; deposited: number; withdrawn: number } | null;
   updateMinutes: number;
+  /** Only when a range or `since` was asked for: the start of the window (ISO). */
+  since?: string;
 }
 /** Raw leaderboard row per period — pg returns NUMERIC columns as strings. */
 export interface TraderStatRow {
@@ -424,7 +444,11 @@ export interface CompletedUpgrade { key: string; label: string; detail: string; 
 export interface UpcomingUpgrade extends ProtocolSwitch { detail: string; announcedAt: string | null; }
 export interface ProtocolUpgrades { blockTimeSec: number; height: number | null; upcoming: UpcomingUpgrade[]; completed: CompletedUpgrade[]; }
 export interface VaultInfo { address: string; activeFromBlock: number | null; active: boolean; height: number | null; symbol: string; asset: string; minDepositMrsn: number; reserveBps: number; lpPointsPerMrsnDay: number; }
-export interface VaultState { totalShares: number; totalTvl: number; totalPnl: number; apy7d: number; apy30d: number; return7d?: number; return30d?: number; depositors: number; }
+/**
+ * `return7d` / `return30d`: share-price change over the window, in percent, not annualised.
+ * `apy7d` / `apy30d`: null until the vault has 90 days of history, then the return scaled to a year (not compounded).
+ */
+export interface VaultState { totalShares: number; totalTvl: number; totalPnl: number; apy7d: number | null; apy30d: number | null; return7d?: number; return30d?: number; depositors: number; }
 export interface VaultUserState { address: string; shares: number; value: number; shareOfVault: string; lpPoints?: number; history: unknown[]; }
 export interface StakingState { totalStaked: number; totalRewardsDistributed: number; rewardRate: number; stakersCount: number; }
 export interface StakingUserState { address: string; staked: number; rewardsPending: number; unbonding: number; unbondAvailableAt: string | null; }

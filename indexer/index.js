@@ -86,7 +86,7 @@ async function rpc(method, params = []) {
   return json.result;
 }
 
-const { createBlockIngestor, repairCandles } = require('./blocks');
+const { createBlockIngestor, repairCandles, rebuildCandles } = require('./blocks');
 const blockIngestor = createBlockIngestor({
   pool, rpc,
   batch: Number(process.env.BLOCK_BATCH || 50),
@@ -373,8 +373,8 @@ async function syncPriceScales() {
       const o = cut > 0
         ? await client.query('UPDATE orders_history SET price = price * $2 WHERE market_id = $1 AND block_number < $3', [id, k, cut])
         : await client.query('UPDATE orders_history SET price = price * $2 WHERE market_id = $1', [id, k]);
-      // Candles: multiply everything; the last day is re-aggregated from
-      // trades within a minute (authoritative), older buckets keep the factor.
+      // Candles: multiply everything; the last day is built again from the
+      // trades right after the commit (authoritative), older buckets keep the factor.
       // A relisted market's candles are dropped instead (see aggregateCandles).
       const c = relist
         ? await client.query('DELETE FROM candles WHERE market_id = $1', [id])
@@ -387,6 +387,10 @@ async function syncPriceScales() {
         ON CONFLICT (market_id) DO UPDATE SET scale = EXCLUDED.scale, updated_at = NOW()`, [id, chainScale]);
       await client.query('COMMIT');
       PRICE_SCALES.set(id, chainScale);
+      // Rows stored after the switch block already carried the new scale, and a
+      // relisted market's chart restarts at its relist block.
+      rebuildCandles(pool, { from: Date.now() - 86_400_000, to: Date.now(), markets: [id] })
+        .catch((e) => console.error(`[scale] market ${id} candles:`, e.message));
       console.log(`[scale] market ${id}: ${stored} -> ${chainScale} (×${k}); rescaled ${t.rowCount} trades, ${o.rowCount} orders; ${relist ? `relisted at ${cut}, dropped` : 'rescaled'} ${c.rowCount} candles`);
       const oracle = relist && ORACLE_MARKETS.find((om) => om.id === id);
       if (oracle) backfillMarket(oracle, 0).catch((e) => console.error(`[backfill] ${oracle.symbol} after relist:`, e.message));
@@ -595,56 +599,63 @@ async function backfillOracleCandles() {
   console.log('[backfill] done');
 }
 
+// ---------------------------------------------------------------------------
+// Candles from trades
+// ---------------------------------------------------------------------------
+// A bucket is only ever written from ALL the trades inside its own time range
+// (blocks.js rebuildCandles). Re-aggregating a sliding window and overwriting
+// each bucket's volume made a bucket lose volume as the window slid past it.
+// Each run takes the trades stored since the last one (by id, the cursor is
+// kept in candle_aggregation so a restart or a long catch-up loses nothing)
+// and rebuilds the whole buckets, of every resolution, that hold their times,
+// for their markets only. The trades of a market and time range come from the
+// (market_id, block_timestamp) index, so a run costs what its buckets hold:
+// minutes of trades for 1m to 1h, the current day for 1d, the current week
+// for 1w.
+const CANDLE_LATE_IDS = 1000; // also re-read the newest ids below the cursor: a row can commit after a higher id was seen
+const CANDLE_FIRST_RUN = '1 day'; // no cursor yet: start with the trades of the last day
+let candlesRunning = false;
+
+async function candleCursor() {
+  const read = () => pool.query('SELECT last_trade_id FROM candle_aggregation WHERE id = 1');
+  let r;
+  try { r = await read(); } catch (e) {
+    if (e.code !== '42P01') throw e; // undefined_table: first run on this database
+    await pool.query(`CREATE TABLE IF NOT EXISTS candle_aggregation (
+      id SMALLINT PRIMARY KEY DEFAULT 1, last_trade_id BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    r = await read();
+  }
+  if (r.rows.length) return r.rows[0].last_trade_id;
+  await pool.query(
+    `INSERT INTO candle_aggregation (id, last_trade_id)
+     SELECT 1, COALESCE((SELECT MIN(id) - 1 FROM trades WHERE block_timestamp > NOW() - interval '${CANDLE_FIRST_RUN}'),
+                        (SELECT MAX(id) FROM trades), 0)
+     ON CONFLICT (id) DO NOTHING`);
+  return (await read()).rows[0].last_trade_id;
+}
+
 async function aggregateCandles() {
-  const resolutions = [
-    { name: '1m', interval: '1 minute' },
-    { name: '5m', interval: '5 minutes' },
-    { name: '15m', interval: '15 minutes' },
-    { name: '1h', interval: '1 hour' },
-    { name: '4h', interval: '4 hours' },
-    { name: '1d', interval: '1 day' },
-    { name: '1w', interval: '1 week' },
-  ];
-  
-  for (const res of resolutions) {
-    try {
-      await pool.query(`
-        INSERT INTO candles (market_id, resolution, open_time, open, high, low, close, volume, trade_count)
-        SELECT
-          market_id,
-          $1 as resolution,
-          -- date_bin aligns every timeframe correctly (the old minute-modulo
-          -- math produced hourly buckets mislabeled as 4h/1d/1w). Epoch
-          -- origin matches the JS bucketStart() used by the synth writer so
-          -- synthetic and trade-derived candles share bucket boundaries.
-          date_bin('${res.interval}', block_timestamp, TIMESTAMPTZ '1970-01-01') as open_time,
-          (array_agg(price ORDER BY block_timestamp ASC))[1] as open,
-          MAX(price) as high,
-          MIN(price) as low,
-          (array_agg(price ORDER BY block_timestamp DESC))[1] as close,
-          SUM(size) as volume,
-          COUNT(*) as trade_count
-        FROM trades
-        WHERE block_timestamp IS NOT NULL AND block_timestamp > NOW() - interval '1 day'
-          AND NOT EXISTS (SELECT 1 FROM market_relists r
-                           WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-        GROUP BY market_id, open_time
-        ON CONFLICT (market_id, resolution, open_time)
-        DO UPDATE SET
-          -- A trade-derived candle fully REPLACES a synthetic (trade_count=0)
-          -- one: merging with GREATEST/LEAST kept stale synthetic highs/lows
-          -- and the synthetic open forever. Trade-vs-trade updates still
-          -- merge so late-arriving trades widen the range.
-          open  = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.open ELSE candles.open END,
-          high  = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.high ELSE GREATEST(candles.high, EXCLUDED.high) END,
-          low   = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.low  ELSE LEAST(candles.low, EXCLUDED.low) END,
-          close = EXCLUDED.close,
-          volume = EXCLUDED.volume,
-          trade_count = EXCLUDED.trade_count
-      `, [res.name]);
-    } catch (e) {
-      console.error(`[candles] Error aggregating ${res.name}:`, e.message);
+  if (candlesRunning) return; // a slow run is not joined by the next tick
+  candlesRunning = true;
+  try {
+    const cursor = await candleCursor();
+    const fresh = (await pool.query(
+      `SELECT MAX(id) AS max_id, MIN(block_timestamp) AS lo, MAX(block_timestamp) AS hi, array_agg(DISTINCT market_id) AS markets
+         FROM trades WHERE id > $1::bigint - ${CANDLE_LATE_IDS}`, [cursor])).rows[0];
+    if (fresh.max_id == null || BigInt(fresh.max_id) < BigInt(cursor)) {
+      // The cursor is ahead of the table (a rewind removed the newest trades,
+      // or the table was reset): start over from the last day.
+      if (BigInt(cursor) > 0n) await pool.query('DELETE FROM candle_aggregation WHERE id = 1');
+      return;
     }
+    if (BigInt(fresh.max_id) === BigInt(cursor)) return; // no trade since the last run
+    await rebuildCandles(pool, { from: fresh.lo, to: fresh.hi, markets: fresh.markets });
+    // Only after every resolution is written: a failed run is done again.
+    await pool.query('UPDATE candle_aggregation SET last_trade_id = $1, updated_at = NOW() WHERE id = 1', [fresh.max_id]);
+  } catch (e) {
+    console.error('[candles] Error aggregating:', e.message);
+  } finally {
+    candlesRunning = false;
   }
 }
 

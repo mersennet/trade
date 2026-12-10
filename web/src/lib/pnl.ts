@@ -6,12 +6,21 @@
  * It replaces the signed cash flow of taker fills that used to be shown as
  * "PnL" (a wallet that sold more than it bought read as millions in profit).
  */
-import type { ResultPoint } from '@/lib/api';
+import type { ResultPoint, ResultRange } from '@/lib/api';
 
 export const RESULT_TOOLTIP = 'Equity on the order book plus withdrawals minus deposits. Includes open positions at the mark price.';
 
 export const DAY_MS = 86_400_000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The range buttons of the result charts (portfolio and trader pages), shortest first. */
+export const RESULT_RANGES: { key: ResultRange; label: string; ms: number | null; words: string }[] = [
+  { key: '24h', label: '24h', ms: DAY_MS, words: 'last 24 hours' },
+  { key: '7d', label: '7d', ms: 7 * DAY_MS, words: 'last 7 days' },
+  { key: '30d', label: '30d', ms: 30 * DAY_MS, words: 'last 30 days' },
+  { key: 'all', label: 'All', ms: null, words: 'all time' },
+];
+export const rangeMs = (range: ResultRange): number | null => RESULT_RANGES.find((r) => r.key === range)?.ms ?? null;
 
 /** "10 Dec 2026" (UTC, fixed English month names: the same on server and client). */
 export function formatDay(input: string | number | Date): string {
@@ -87,6 +96,17 @@ export function periodResult(points: ResultPoint[], windowMs: number | null, now
     short,
     curve: toCurve(sorted.filter((p) => p.t >= baseline.t), baseline.result),
   };
+}
+
+/**
+ * What the signed figure beside the range buttons measures: "Change, last 7 days",
+ * "Result, all time", or "Change since 9 Dec 2026" while the history is shorter
+ * than the range.
+ */
+export function rangeCaption(range: ResultRange, r: PeriodResult): string {
+  if (range === 'all') return 'Result, all time';
+  if (r.short && r.since != null) return `Change since ${formatDay(r.since)}`;
+  return `Change, ${RESULT_RANGES.find((x) => x.key === range)?.words ?? range}`;
 }
 
 /** One line of text for a chart that has fewer than two points. */

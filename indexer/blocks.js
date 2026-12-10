@@ -524,39 +524,124 @@ function createBlockIngestor(opts) {
   };
 }
 
+const BUCKET_MS = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 14400e3, '1d': 86400e3, '1w': 604800e3 };
+const DAY_MS = 86400e3;
+// A relisted market's chart starts at its relist block (market_relists,
+// written by syncPriceScales): its earlier trades stay out of the candles.
+const CHARTED = `NOT EXISTS (SELECT 1 FROM market_relists r
+                             WHERE r.market_id = trades.market_id AND trades.block_number < r.height)`;
+
 /**
- * Candles after a rewind: every bucket that holds time >= fromTs is computed
- * again from the trades now stored (the whole bucket, replaced, not merged),
- * and a trade bucket left without trades is removed. Older buckets are
- * untouched; the regular aggregation then merges the new branch's trades in.
+ * One statement: the candles of resolution `res` for the buckets inside
+ * [from, to) (`to` null: no upper bound), each computed from ALL the trades of
+ * its own time range. `from` and `to` are bucket boundaries (rebuildCandles
+ * aligns them), so no bucket is ever read in part. Prices are taken as stored
+ * (trades and candles both carry chain prices at the market's current scale).
+ *   write        upsert the buckets (a row is rewritten only when it differs)
+ *   removeEmpty  delete trade candles of the range left without trades
+ * Returns one row: buckets (with trades), written (new or changed; without
+ * `write`: how many would be), stale (trade candles without trades; deleted
+ * with removeEmpty).
  */
-async function repairCandles(pool, fromTs) {
-  for (const [res, iv] of RESOLUTIONS) {
-    await pool.query(
-      `WITH agg AS (
-         SELECT market_id, date_bin('${iv}', block_timestamp, ${EPOCH}) AS open_time,
-                (array_agg(price ORDER BY block_timestamp ASC, id ASC))[1] AS open,
-                MAX(price) AS high, MIN(price) AS low,
-                (array_agg(price ORDER BY block_timestamp DESC, id DESC))[1] AS close,
-                SUM(size) AS volume, COUNT(*) AS trade_count
-           FROM trades
-          WHERE block_timestamp >= date_bin('${iv}', $1::timestamptz, ${EPOCH})
-            AND NOT EXISTS (SELECT 1 FROM market_relists r
-                             WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-          GROUP BY 1, 2
-       ), gone AS (
-         DELETE FROM candles c
-          WHERE c.resolution = $2 AND c.trade_count > 0
-            AND c.open_time >= date_bin('${iv}', $1::timestamptz, ${EPOCH})
-            AND NOT EXISTS (SELECT 1 FROM agg a WHERE a.market_id = c.market_id AND a.open_time = c.open_time)
-       )
-       INSERT INTO candles (market_id, resolution, open_time, open, high, low, close, volume, trade_count)
-       SELECT market_id, $2, open_time, open, high, low, close, volume, trade_count FROM agg
+function candleStatement(res, iv, from, to, markets, { write = true, removeEmpty = false } = {}) {
+  const values = [res, new Date(from).toISOString()];
+  let trades = 'block_timestamp >= $2::timestamptz';
+  let candles = 'c.resolution = $1 AND c.trade_count > 0 AND c.open_time >= $2::timestamptz';
+  if (to != null) {
+    values.push(new Date(to).toISOString());
+    trades += ` AND block_timestamp < $${values.length}::timestamptz`;
+    candles += ` AND c.open_time < $${values.length}::timestamptz`;
+  }
+  if (markets) {
+    values.push(markets);
+    trades += ` AND market_id = ANY($${values.length}::int[])`;
+    candles += ` AND c.market_id = ANY($${values.length}::int[])`;
+  }
+  const noTrades = `${candles} AND NOT EXISTS (SELECT 1 FROM agg a WHERE a.market_id = c.market_id AND a.open_time = c.open_time)`;
+  const upsert =
+    `INSERT INTO candles AS c (market_id, resolution, open_time, open, high, low, close, volume, trade_count)
+       SELECT market_id, $1, open_time, open, high, low, close, volume, trade_count FROM agg
        ON CONFLICT (market_id, resolution, open_time) DO UPDATE SET
          open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
-         volume = EXCLUDED.volume, trade_count = EXCLUDED.trade_count`,
-      [fromTs, res]);
-  }
+         volume = EXCLUDED.volume, trade_count = EXCLUDED.trade_count
+       WHERE (c.open, c.high, c.low, c.close, c.volume, c.trade_count)
+             IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume, EXCLUDED.trade_count)
+       RETURNING 1`;
+  const wouldWrite =
+    `SELECT 1 FROM agg a LEFT JOIN candles c ON c.market_id = a.market_id AND c.resolution = $1 AND c.open_time = a.open_time
+        WHERE c.market_id IS NULL
+           OR (c.open, c.high, c.low, c.close, c.volume, c.trade_count)
+              IS DISTINCT FROM (a.open, a.high, a.low, a.close, a.volume, a.trade_count)`;
+  const text =
+    `WITH agg AS (
+       SELECT market_id, open_time, p[1] AS open, high, low, p[cardinality(p)] AS close, volume, trade_count::int AS trade_count
+         FROM (SELECT market_id, date_bin('${iv}', block_timestamp, ${EPOCH}) AS open_time,
+                      array_agg(price ORDER BY block_timestamp, id) AS p,
+                      MAX(price) AS high, MIN(price) AS low, SUM(size) AS volume, COUNT(*) AS trade_count
+                 FROM trades
+                WHERE ${trades}
+                  AND ${CHARTED}
+                GROUP BY 1, 2) b
+     ), stale AS (
+       ${removeEmpty ? `DELETE FROM candles c WHERE ${noTrades} RETURNING 1` : `SELECT 1 FROM candles c WHERE ${noTrades}`}
+     ), up AS (
+       ${write ? upsert : wouldWrite}
+     )
+     SELECT (SELECT count(*) FROM agg)::int AS buckets, (SELECT count(*) FROM up)::int AS written,
+            (SELECT count(*) FROM stale)::int AS stale`;
+  return { text, values };
 }
 
-module.exports = { createBlockIngestor, repairCandles, tradesOfBlock, ordersOfBlock, insertOrders, positiveDecimal };
+/**
+ * Candles from the trades stored, for every bucket that holds time in
+ * [from, to] (`to` null: everything from `from` on, one statement per
+ * resolution). A bucket is only ever written from ALL the trades inside its
+ * own time range: the range is widened to whole buckets of each resolution,
+ * then walked in steps of one day (one bucket for 1w), one short statement
+ * each. The regular aggregation (index.js), the repair after a rewind and the
+ * one-off scripts/reaggregate-candles.js all write trade candles through here,
+ * so they produce the same rows.
+ *   markets      only these market ids (default: all)
+ *   removeEmpty  delete trade candles of the range left without trades
+ *   dryRun       write nothing; `written` counts what would be
+ *   onStep       called after each statement: { res, from, to, buckets, written, stale, done, steps }
+ *   pauseMs      wait between statements
+ * Returns { buckets, written, stale, steps }.
+ */
+async function rebuildCandles(db, {
+  from, to = null, markets = null, removeEmpty = false, dryRun = false, resolutions = RESOLUTIONS, onStep = null, pauseMs = 0,
+}) {
+  const lo = new Date(from).getTime();
+  const hi = to == null ? null : new Date(to).getTime();
+  if (!Number.isFinite(lo) || (hi != null && !(hi >= lo))) throw new Error('rebuildCandles: bad time range');
+  const plan = [];
+  for (const [res, iv] of resolutions) {
+    const bucket = BUCKET_MS[res];
+    const start = Math.floor(lo / bucket) * bucket;
+    if (hi == null) { plan.push([res, iv, start, null]); continue; }
+    const end = (Math.floor(hi / bucket) + 1) * bucket;
+    const step = Math.max(bucket, DAY_MS);
+    for (let s = Math.floor(start / step) * step; s < end; s += step) plan.push([res, iv, Math.max(s, start), Math.min(s + step, end)]);
+  }
+  const total = { buckets: 0, written: 0, stale: 0, steps: plan.length };
+  let done = 0;
+  for (const [res, iv, a, b] of plan) {
+    const r = (await db.query(candleStatement(res, iv, a, b, markets, { write: !dryRun, removeEmpty: removeEmpty && !dryRun }))).rows[0];
+    total.buckets += r.buckets; total.written += r.written; total.stale += r.stale;
+    done += 1;
+    if (onStep) onStep({ res, from: new Date(a), to: b == null ? null : new Date(b), ...r, done, steps: plan.length });
+    if (pauseMs > 0) await new Promise((ok) => setTimeout(ok, pauseMs));
+  }
+  return total;
+}
+
+/**
+ * Candles after a rewind: every bucket that holds time >= fromTs is computed
+ * again from the trades now stored (the whole bucket, replaced), and a trade
+ * bucket left without trades is removed. Older buckets are untouched.
+ */
+async function repairCandles(pool, fromTs) {
+  await rebuildCandles(pool, { from: fromTs, removeEmpty: true });
+}
+
+module.exports = { createBlockIngestor, repairCandles, rebuildCandles, RESOLUTIONS, tradesOfBlock, ordersOfBlock, insertOrders, positiveDecimal };
