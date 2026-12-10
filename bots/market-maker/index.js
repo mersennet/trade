@@ -41,12 +41,21 @@ const { ethers: ethersLib } = require('ethers');
 const MARKETS = {
   // Top level absorbs a whole taker wave (5 × 10) between refreshes; 8 levels
   // so one large sweep cannot empty the side (6 Oct: ~500 contracts did).
-  1: { symbol: 'MRSN', seed: 115,   tick: 0.05, baseSize: 150, levels: 8 },
-  2: { symbol: 'BTC',  seed: 77000, tick: 10,   baseSize: 3,   levels: 5 }, // busiest market: deeper ask side so takers don't empty it between cycles
-  3: { symbol: 'ETH',  seed: 2500,  tick: 1,    baseSize: 8,   levels: 3 },
-  4: { symbol: 'SOL',  seed: 100,   tick: 0.05, baseSize: 60,  levels: 3 },
-  5: { symbol: 'ARB',  seed: 100,   tick: 0.05, baseSize: 500, levels: 3 },
+  // 10 Dec 2026: 10 to 12 levels a side (were 8/5/3/3/3: a visitor saw three price levels on four
+  // of five books). Quote maintenance only places the levels that are missing, so a deeper ladder
+  // costs its first fill-up (spread over a few cycles by the in-flight cap) and nothing per cycle.
+  1: { symbol: 'MRSN', seed: 115,   tick: 0.05, baseSize: 150, levels: 12 },
+  2: { symbol: 'BTC',  seed: 77000, tick: 10,   baseSize: 3,   levels: 10 },
+  3: { symbol: 'ETH',  seed: 2500,  tick: 1,    baseSize: 8,   levels: 10 },
+  4: { symbol: 'SOL',  seed: 100,   tick: 0.05, baseSize: 60,  levels: 10 },
+  5: { symbol: 'ARB',  seed: 100,   tick: 0.05, baseSize: 500, levels: 10 },
 };
+// MM_LEVELS_<SYMBOL>: levels a side for one market (1 to 30), e.g. to go back to a shallow book
+// without a rebuild.
+for (const m of Object.values(MARKETS)) {
+  const n = Number(process.env[`MM_LEVELS_${m.symbol}`]);
+  if (Number.isInteger(n) && n >= 1 && n <= 30) m.levels = n;
+}
 // MM_ASK_MULT_<SYMBOL>: scale the ask side of one market (default 1), e.g. so a
 // known large buy (a liquidation sweep) fills near the mid instead of reaching
 // whatever rests far above it. Bids are unchanged.
@@ -330,6 +339,11 @@ function buildOrders(marketId, mid) {
     else              sizeMult = 8.0 + Math.random() * 5.0;
 
     const size = Math.max(1, Math.round(m.baseSize * sizeMult));
+    // The ask at a level is 0.8x to 1.25x of the bid's size, so the two sides of the book are
+    // not mirror images. The factor depends on the price alone: a resting ask keeps its factor
+    // from cycle to cycle and stays inside the 2x band that lets it hold its level.
+    const askFactor = 0.8 + 0.45 * (Math.abs(Math.sin((mid + depth * tick) * 12.9898 + marketId) * 43758.5453) % 1);
+    const askSize = Math.max(1, Math.round(size * askFactor));
 
     // Each level is exactly `depth * tick` away from mid
     const bidPrice = mid - depth * tick;
@@ -349,7 +363,7 @@ function buildOrders(marketId, mid) {
       if (s >= 1) orders.push({ marketId, side: 'buy',  price: bidPrice, size: s });
     }
     if (askPrice >= 2) {
-      const s = fit(Math.max(1, Math.round(size * ASK_MULT[marketId])), askPrice);
+      const s = fit(Math.max(1, Math.round(askSize * ASK_MULT[marketId])), askPrice);
       if (!skipAsks && !capShort && s >= 1) orders.push({ marketId, side: 'sell', price: askPrice, size: s });
     }
   }

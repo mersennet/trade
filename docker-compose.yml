@@ -125,6 +125,11 @@ services:
       MM_OWNER: ${VAULT_ADDRESS:-}
       # Ask-side size multiplier for MRSN/USD (1 = normal), e.g. depth for a known liquidation.
       MM_ASK_MULT_MRSN: ${MM_ASK_MULT_MRSN:-1}
+      MM_LEVELS_MRSN: ${MM_LEVELS_MRSN:-}
+      MM_LEVELS_BTC: ${MM_LEVELS_BTC:-}
+      MM_LEVELS_ETH: ${MM_LEVELS_ETH:-}
+      MM_LEVELS_SOL: ${MM_LEVELS_SOL:-}
+      MM_LEVELS_ARB: ${MM_LEVELS_ARB:-}
     depends_on:
       - indexer
     profiles: ["bots"]
