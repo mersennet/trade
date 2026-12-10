@@ -195,6 +195,15 @@ export default function OrderBook() {
   }, [midPrice]);
 
   const spreadPct = midPrice > 0 ? (spread / midPrice) * 100 : 0;
+  // The spread in the market's own price decimals (its tick: 0.10 on MRSN, 10
+  // on BTC, 0.0001 on ARB) instead of six decimals on every market. A real
+  // spread is at least one tick, so one that rounds to zero means the tick is
+  // not loaded yet: keep the general price format for that moment.
+  const spreadText = useMemo(() => {
+    if (!(spread > 0)) return '-';
+    const out = spread.toLocaleString('en-US', { minimumFractionDigits: tickDecimals, maximumFractionDigits: tickDecimals });
+    return Number(out.replace(/,/g, '')) > 0 ? out : formatPrice(spread);
+  }, [spread, tickDecimals]);
 
   const buySellRatio = useMemo(() => {
     const totalBidSize = bids.reduce((sum, b) => sum + b.size, 0);
@@ -348,8 +357,8 @@ export default function OrderBook() {
                 )}>
                   {midPrice ? formatPrice(midPrice) : '-'}
                 </span>
-                <span className="text-[10px] text-muted font-mono px-1.5 py-0.5 rounded bg-surface-3/80 border border-border-subtle">
-                  spread {formatPrice(spread)}{spreadPct > 0 ? ` · ${spreadPct < 0.01 ? '<0.01' : spreadPct.toFixed(2)}%` : ''}
+                <span className="text-[10px] text-muted px-1.5 py-0.5 rounded bg-surface-3/80 border border-border-subtle whitespace-nowrap">
+                  spread <span className="font-mono">{spreadText}{spreadPct > 0 ? ` · ${spreadPct < 0.01 ? '<0.01' : spreadPct.toFixed(2)}%` : ''}</span>
                 </span>
               </div>
 
