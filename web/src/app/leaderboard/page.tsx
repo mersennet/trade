@@ -26,6 +26,9 @@ const SORT_LABEL: Record<string, string> = {
 // Boards hold this many rows of the real height (49 px) while loading, so the
 // page does not jump when the data arrives (ten traders ranked on 30 Sep).
 const PLACEHOLDER_ROWS = 10;
+// A phone lists this many traders until "Show all" is pressed; the connected
+// wallet's own row is listed regardless.
+const PHONE_TRADERS = 20;
 
 function placeholderRows(cols: number) {
   return Array.from({ length: PLACEHOLDER_ROWS }, (_, i) => (
@@ -69,6 +72,8 @@ export default function LeaderboardPage() {
   const [sprintSettled, setSprintSettled] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showAllTraders, setShowAllTraders] = useState(false);
+  const phoneTraders = showAllTraders ? traders : traders.filter((t, i) => i < PHONE_TRADERS || isSameAddress(t.address, address));
   useEffect(() => {
     setLoading(true);
     api.getLeaderboard(period, sort, 100)
@@ -227,7 +232,7 @@ export default function LeaderboardPage() {
           <div key={`placeholder-${i}`} className="h-[59px] px-3 flex items-center bg-surface border border-border rounded-lg text-dim text-xs">
             {i === 0 ? 'Loading…' : <span aria-hidden className="block h-2.5 w-full rounded bg-surface-2/70 animate-pulse" />}
           </div>
-        )) : traders.length > 0 ? traders.map((t) => {
+        )) : traders.length > 0 ? phoneTraders.map((t) => {
           const rb = rankBadge(t.rank);
           return (
             <Link
@@ -258,6 +263,15 @@ export default function LeaderboardPage() {
             <p className="text-[13px] font-semibold text-foreground">Be the first to make the board</p>
             <p className="text-xs text-dim mt-1">Place a trade to get ranked by result and volume.</p>
           </div>
+        )}
+        {!loading && traders.length > PHONE_TRADERS && (
+          <button
+            type="button"
+            onClick={() => setShowAllTraders((v) => !v)}
+            aria-expanded={showAllTraders}
+            data-testid="traders-show-all"
+            className="w-full px-3 py-3 bg-surface border border-border rounded-lg text-[13px] font-medium text-primary active:bg-surface-2"
+          >{showAllTraders ? `Show the top ${PHONE_TRADERS}` : `Show all ${traders.length}`}</button>
         )}
       </div>
 

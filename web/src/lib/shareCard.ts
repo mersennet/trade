@@ -11,6 +11,8 @@ export interface ShareCardData {
   markPrice: number;
   pnl: number;
   pnlPct: number;
+  /** The sharer's referral link ("trade.mersennet.com/?ref=CODE"): printed on the card in place of the plain site address. */
+  referralUrl?: string;
 }
 
 const fmt = (n: number, d = 2) =>
@@ -55,13 +57,14 @@ export async function downloadShareCard(data: ShareCardData): Promise<void> {
   ctx.fillStyle = fg;
   ctx.font = '700 64px system-ui, sans-serif';
   ctx.fillText(data.symbol, 64, 180);
-  const sideText = data.isLong ? 'LONG' : 'SHORT';
+  // The chip is as wide as its whole label, leverage included.
+  const sideText = (data.isLong ? 'LONG' : 'SHORT') + (data.leverage ? ` ${data.leverage}×` : '');
   ctx.font = '700 26px system-ui, sans-serif';
   const sideW = ctx.measureText(sideText).width + 40;
   ctx.fillStyle = win ? 'rgba(43,217,106,0.12)' : 'rgba(255,82,64,0.12)';
   ctx.fillRect(64, 210, sideW, 48);
   ctx.fillStyle = accent;
-  ctx.fillText(sideText + (data.leverage ? ` ${data.leverage}×` : ''), 84, 243);
+  ctx.fillText(sideText, 84, 243);
 
   // PnL hero
   ctx.fillStyle = accent;
@@ -71,22 +74,49 @@ export async function downloadShareCard(data: ShareCardData): Promise<void> {
   ctx.font = '600 44px system-ui, sans-serif';
   ctx.fillText(`${win ? '+' : ''}${fmt(data.pnlPct)}%`, 64, 470);
 
-  // Entry / mark panel
+  // Entry / mark panel. Each piece starts where the one before it ends, so a
+  // long price ("47,430.0000") does not run into the next label.
+  const labelFont = '500 22px system-ui, sans-serif';
+  const valueFont = '600 26px system-ui, sans-serif';
+  const pieces: { text: string; font: string; color: string; gap: number }[] = [
+    { text: 'Entry', font: labelFont, color: dim, gap: 14 },
+    { text: fmt(data.entryPrice, 4), font: valueFont, color: fg, gap: 36 },
+    { text: 'Mark', font: labelFont, color: dim, gap: 14 },
+    { text: fmt(data.markPrice, 4), font: valueFont, color: fg, gap: 24 },
+  ];
+  let panelW = 24;
+  for (const piece of pieces) { ctx.font = piece.font; panelW += ctx.measureText(piece.text).width + piece.gap; }
+  panelW = Math.max(520, panelW);
   ctx.fillStyle = panel;
-  ctx.fillRect(64, 510, 520, 70);
-  ctx.fillStyle = dim;
-  ctx.font = '500 22px system-ui, sans-serif';
-  ctx.fillText('Entry', 88, 553);
-  ctx.fillText('Mark', 320, 553);
-  ctx.fillStyle = fg;
-  ctx.font = '600 26px system-ui, sans-serif';
-  ctx.fillText(fmt(data.entryPrice, 4), 170, 553);
-  ctx.fillText(fmt(data.markPrice, 4), 400, 553);
+  ctx.fillRect(64, 510, panelW, 70);
+  let x = 88;
+  for (const piece of pieces) {
+    ctx.font = piece.font;
+    ctx.fillStyle = piece.color;
+    ctx.fillText(piece.text, x, 553);
+    x += ctx.measureText(piece.text).width + piece.gap;
+  }
 
   // Mersenne mark bottom-right
   ctx.fillStyle = 'rgba(43,217,106,0.5)';
   ctx.font = '600 24px system-ui, sans-serif';
-  ctx.fillText('trade.mersennet.com', W - 380, H - 48);
+  const link = (data.referralUrl || '').replace(/^https?:\/\//, '');
+  if (link) {
+    // Right-aligned beside the entry / mark panel; a long code shrinks the type instead of running into it.
+    const room = W - 64 - (64 + panelW + 40);
+    let size = 24;
+    while (size > 15 && ctx.measureText(link).width > room) {
+      size -= 1;
+      ctx.font = `600 ${size}px system-ui, sans-serif`;
+    }
+    ctx.fillText(link, W - 64 - Math.min(ctx.measureText(link).width, room), H - 48, room);
+    ctx.fillStyle = dim;
+    ctx.font = '500 20px system-ui, sans-serif';
+    const lead = 'Trade with my link';
+    ctx.fillText(lead, W - 64 - ctx.measureText(lead).width, H - 84);
+  } else {
+    ctx.fillText('trade.mersennet.com', W - 380, H - 48);
+  }
 
   // Download
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));

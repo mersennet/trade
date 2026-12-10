@@ -32,7 +32,11 @@ function formatUnits18(value: bigint): string {
   return fracStr ? `${whole}.${fracStr}` : whole.toString();
 }
 
-export default function PrivacyPanel() {
+/**
+ * `hideHeading`: where the panel already sits under a heading that names it
+ * (the trade screen's "Privacy" disclosure), its own title row is left out.
+ */
+export default function PrivacyPanel({ hideHeading = false }: { hideHeading?: boolean } = {}) {
   const { toast } = useToast();
   const privateMode = useStore((s) => s.privateMode);
   const setPrivateMode = useStore((s) => s.setPrivateMode);
@@ -105,28 +109,30 @@ export default function PrivacyPanel() {
   return (
     <div className="bg-surface border border-border rounded-xl md:border-0 md:rounded-none p-2.5 md:p-3 flex flex-col gap-2 shrink-0">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-          <span className="text-[12px] font-semibold text-foreground">Privacy</span>
+      {!hideHeading && (
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span className="text-[12px] font-semibold text-foreground">Privacy</span>
+          </div>
+          <span
+            className={cn(
+              'text-[10px] font-medium px-1.5 py-0.5 rounded-full',
+              privacyForkActive
+                ? 'bg-green/15 text-green'
+                : 'bg-surface-2 text-dim border border-border'
+            )}
+          >
+            {privacyForkActive ? 'Shielded pool live' : 'Pre-fork'}
+          </span>
         </div>
-        <span
-          className={cn(
-            'text-[10px] font-medium px-1.5 py-0.5 rounded-full',
-            privacyForkActive
-              ? 'bg-green/15 text-green'
-              : 'bg-surface-2 text-dim border border-border'
-          )}
-        >
-          {privacyForkActive ? 'Shielded pool live' : 'Pre-fork'}
-        </span>
-      </div>
+      )}
 
       {/* Live shielded-state facts (readable pre-fork) */}
       {status && (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px]">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
           <span className="text-dim">Shielded root</span>
           <span className="text-right font-mono text-muted" title={status.shieldedStateRoot}>
             {shortHex(status.shieldedStateRoot)}
@@ -143,7 +149,7 @@ export default function PrivacyPanel() {
       )}
 
       {!privacyForkActive ? (
-        <p className="text-[10.5px] text-dim leading-relaxed">
+        <p className="text-[12px] text-dim leading-relaxed">
           The shielded pool is anchored in every block today. Private trading (hidden
           balances, salted order sides, encrypted intents) switches on at the privacy
           hard fork. This panel activates automatically.
@@ -221,14 +227,14 @@ export default function PrivacyPanel() {
                 <button
                   onClick={scanBalances}
                   disabled={scanning}
-                  className="text-[10.5px] text-primary hover:brightness-110 disabled:opacity-50 transition-all"
+                  className="text-[12px] text-primary hover:brightness-110 disabled:opacity-50 transition-all"
                 >
                   {scanning ? 'Scanning…' : balances ? 'Rescan' : 'Scan notes'}
                 </button>
               </div>
               {balances && (
                 Object.keys(balances.perAsset).length === 0 ? (
-                  <p className="text-[10.5px] text-dim">
+                  <p className="text-[12px] text-dim">
                     No unspent notes for this viewing key
                     {balances.spentNoteCount > 0 ? ` (${balances.spentNoteCount} spent)` : ''}.
                   </p>
