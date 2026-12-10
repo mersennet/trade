@@ -460,3 +460,46 @@ button, a {
     min-width: 20px;
   }
 }
+
+/* ================================================================== */
+/* CALM (prototype, 10 Dec 2026): the same terminal without the grain. */
+/* No scanlines or glow, a neutral dark ground, a text face for words   */
+/* and the mono face for numbers only, a 12 px floor, quiet labels.     */
+/* ================================================================== */
+:root {
+  --background: #0c0e0d;
+  --foreground: #e9ecea;
+  --primary: #2fcf73;
+  --primary-hover: #4bdc89;
+  --primary-bright: #b9f3cf;
+  --primary-glow: rgba(47, 207, 115, 0.08);
+  --primary-dim: #173824;
+  --surface: #121514;
+  --surface-2: #181c1a;
+  --surface-3: #202523;
+  --border-color: #262b29;
+  --border-subtle: #1c211f;
+  --green: #2fcf73;
+  --red: #f0564a;
+  --muted: #b4bbb7;
+  --dim: #8e9792;
+  --font-sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 2px; --radius-sm: 3px; --radius-md: 5px; --radius-lg: 8px; --radius-xl: 10px; --radius-2xl: 12px; --radius-3xl: 14px; --radius-4xl: 16px;
+}
+body { font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+body::after { display: none; }
+.crt-glow { text-shadow: none; }
+.page-glow::before { display: none; }
+/* numbers keep the mono face */
+.font-mono, .tabular-nums, input, table td { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; }
+/* a 12 px floor */
+.text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 12px; line-height: 1.35; }
+.text-\[11px\] { font-size: 12.5px; line-height: 1.4; }
+.text-\[12px\], .text-xs { font-size: 13px; line-height: 1.45; }
+/* words are words: no spaced capitals */
+.uppercase { text-transform: none; }
+.tracking-wider, .tracking-widest, [class*="tracking-["] { letter-spacing: 0; }
+.sect { background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; padding: 6px 10px; border-bottom: 1px solid var(--border-color); }
+.label-caps { font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--dim); }
+.page-title { text-transform: none; letter-spacing: -0.01em; }
+.card { border-radius: 8px; }
