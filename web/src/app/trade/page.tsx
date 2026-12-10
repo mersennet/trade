@@ -11,6 +11,8 @@ import AccountPanel from '@/components/trade/AccountPanel';
 import PrivacyPanel from '@/components/trade/PrivacyPanel';
 import GettingStarted from '@/components/trade/GettingStarted';
 import Disclosure from '@/components/trade/Disclosure';
+import InstallPrompt from '@/components/trade/InstallPrompt';
+import SprintStanding from '@/components/trade/SprintStanding';
 import ReferralConfirm from '@/components/shared/ReferralConfirm';
 import OnboardingTour from '@/components/trade/OnboardingTour';
 import { useBrackets } from '@/hooks/useBrackets';
@@ -259,6 +261,11 @@ export default function TradePage() {
         ))}
       </div>
 
+      {/* Two occasional one-line notes: installing the app (phone), and the
+          weekly sprint standing (phone: here; desktop: in the status line). */}
+      <InstallPrompt />
+      <SprintStanding />
+
       {/* Mobile layout — chart/book/positions swap. The Trade tab is a sheet
           that takes the panel: market context (price, change) is already in the
           MarketBar above, and the chart strip that used to peek out behind the
@@ -319,7 +326,7 @@ export default function TradePage() {
           <TradeForm />
           <AccountPanel compact />
           <Disclosure title={privacyForkActive ? 'Privacy' : 'Privacy (pre-fork)'} className="border-t border-border">
-            <PrivacyPanel />
+            <PrivacyPanel hideHeading />
           </Disclosure>
         </div>
       </div>
