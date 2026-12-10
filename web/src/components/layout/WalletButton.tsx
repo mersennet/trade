@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
-import { useWallet } from '@/hooks/useWallet';
+import { getActiveWalletProvider, useWallet } from '@/hooks/useWallet';
+import WalletChooser, { type WalletPick } from './WalletChooser';
 import { MERSENNET_TESTNET } from '@/lib/chain';
 import { useStore } from '@/stores/useStore';
 import { useToast } from '@/components/shared/Toast';
@@ -19,7 +20,7 @@ export default function WalletButton() {
   const connectRequestTs = useStore((s) => s.connectRequestTs);
   useEffect(() => { if (connectRequestTs) setShowConnectMenu(true); }, [connectRequestTs]);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
-  const connectMenuRef = useDismissable<HTMLDivElement>(showConnectMenu, () => setShowConnectMenu(false));
+  const closeConnectMenu = useCallback(() => setShowConnectMenu(false), []);
   const accountMenuRef = useDismissable<HTMLDivElement>(showAccountMenu, () => setShowAccountMenu(false));
 
   const refreshTokens = useCallback(async () => {
@@ -63,30 +64,18 @@ export default function WalletButton() {
     }, 10000);
   }, [address, isConnected, setWallet, refreshTokens]);
 
-  // Set when the browser has no injected wallet: shown inline in the connect
-  // menu (a toast vanished in 3 s and left the visitor with nothing to do).
-  const [noInjected, setNoInjected] = useState(false);
-  const hasInjected = typeof window !== 'undefined' && typeof (window as unknown as { ethereum?: unknown }).ethereum !== 'undefined';
-
-  const handleConnect = async (method: 'injected' | 'walletconnect') => {
-    if (method === 'injected' && !hasInjected) {
-      setNoInjected(true);
-      return;
-    }
+  // The chooser lists what there is to pick; a pick runs the connect path with that provider.
+  const handlePick = async (pick: WalletPick) => {
     setShowConnectMenu(false);
     setLoading(true);
     try {
-      if (method === 'walletconnect') await connectWalletConnect();
-      else await connect();
+      if (pick.kind === 'walletconnect') await connectWalletConnect();
+      else await connect(pick.choice);
     } catch (e) {
       const msg = (e as Error)?.message || '';
-      // The WC modal throws when the user just closes it — not an error worth toasting.
-      if (/connection request reset|user rejected|modal closed/i.test(msg)) return;
-      if (/no (injected )?(ethereum|wallet)|metamask|window\.ethereum/i.test(msg)) {
-        setNoInjected(true);
-        setShowConnectMenu(true);
-        return;
-      }
+      const code = (e as { code?: unknown })?.code;
+      // Declined in the wallet, or the WalletConnect window closed: not an error worth a toast.
+      if (code === 4001 || /connection request reset|user rejected|user denied|rejected the request|modal closed/i.test(msg)) return;
       toast(`Connection failed: ${msg.replace(/^Error: /, '') || 'unknown error'}`, 'error');
     } finally {
       setLoading(false);
@@ -135,7 +124,7 @@ export default function WalletButton() {
                   // (MetaMask opens its account picker). The accountsChanged
                   // listener in useWallet completes the switch.
                   try {
-                    const w = window.ethereum;
+                    const w = getActiveWalletProvider() ?? window.ethereum;
                     if (!w) return;
                     try {
                       await w.request({ method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] });
@@ -168,46 +157,15 @@ export default function WalletButton() {
 
   return (
     <div className="flex items-center gap-1.5">
-      <div className="relative" ref={connectMenuRef}>
-        <button
-          onClick={() => setShowConnectMenu(!showConnectMenu)}
-          disabled={loading}
-          className="px-3.5 md:px-5 h-8 premium-gradient text-[10px] font-extrabold uppercase tracking-[0.14em] whitespace-nowrap transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {loading ? 'Connecting…' : 'Connect Wallet'}
-        </button>
-        {showConnectMenu && !loading && (
-          <div className="absolute right-0 top-full mt-1 w-56 bg-surface border border-border rounded-xl p-1.5 shadow-xl z-50">
-            <button
-              onClick={() => handleConnect('injected')}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left text-xs text-foreground hover:bg-surface-2 transition-colors"
-            >
-              <span className="text-base leading-none">🦊</span>
-              <span>
-                <span className="block font-medium">Browser wallet</span>
-                <span className="block text-[10px] text-dim">{hasInjected ? 'MetaMask, Rabby or any injected wallet' : 'None detected in this browser'}</span>
-              </span>
-            </button>
-            {noInjected && (
-              <div className="mx-1.5 mb-1.5 rounded-lg border border-yellow/30 bg-yellow/5 px-3 py-2 text-[11px] leading-relaxed text-foreground/85" role="alert">
-                No browser wallet found.{' '}
-                <a href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer" className="underline text-primary hover:text-primary-hover">Install MetaMask</a>
-                {' '}and reload, or use WalletConnect below with a mobile wallet.
-              </div>
-            )}
-            <button
-              onClick={() => handleConnect('walletconnect')}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left text-xs text-foreground hover:bg-surface-2 transition-colors"
-            >
-              <span className="text-base leading-none">🔗</span>
-              <span>
-                <span className="block font-medium">WalletConnect</span>
-                <span className="block text-[10px] text-dim">Scan a QR with a mobile wallet</span>
-              </span>
-            </button>
-          </div>
-        )}
-      </div>
+      <button
+        onClick={() => setShowConnectMenu(true)}
+        disabled={loading}
+        aria-haspopup="dialog"
+        className="px-3.5 md:px-5 h-8 premium-gradient text-[10px] font-extrabold uppercase tracking-[0.14em] whitespace-nowrap transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {loading ? 'Connecting…' : 'Connect Wallet'}
+      </button>
+      <WalletChooser open={showConnectMenu && !loading} onClose={closeConnectMenu} onPick={handlePick} />
     </div>
   );
 }

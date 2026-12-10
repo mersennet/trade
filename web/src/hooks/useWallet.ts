@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useRef, useEffect } from 'react';
+import { useCallback, useRef, useEffect, useSyncExternalStore } from 'react';
 import { useStore } from '@/stores/useStore';
 import { ensureMersennetNetwork, MERSENNET_TESTNET } from '@/lib/chain';
 
@@ -20,13 +20,92 @@ declare global {
 }
 
 /** EIP-1193 surface shared by injected wallets and WalletConnect. */
-interface Eip1193 {
+export interface Eip1193 {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   on: (event: string, handler: (...args: unknown[]) => void) => void;
   removeListener: (event: string, handler: (...args: unknown[]) => void) => void;
 }
 
 const WALLET_TYPE_KEY = 'pt_wallet_type'; // 'injected' | 'walletconnect'
+// Which announced wallet (EIP-6963 rdns) the injected session uses, so a reload
+// re-attaches to the wallet that was picked and not to whichever owns window.ethereum.
+const WALLET_RDNS_KEY = 'pt_wallet_rdns';
+
+/** A wallet the browser announced (EIP-6963): what the wallet chooser lists. */
+export interface AnnouncedWallet {
+  id: string;
+  name: string;
+  /** A data: image URI, or null when the wallet sent none (or something else). */
+  icon: string | null;
+  rdns: string;
+  provider: Eip1193;
+}
+/** What a connect call is given: the picked provider, and its rdns when it was announced. */
+export interface WalletChoice { provider: Eip1193; rdns?: string }
+
+const NO_WALLETS: AnnouncedWallet[] = [];
+const announcedById = new Map<string, AnnouncedWallet>();
+let announcedList: AnnouncedWallet[] = NO_WALLETS;
+const announcedListeners = new Set<() => void>();
+let discoveryStarted = false;
+
+/** Ask the installed wallets to announce themselves (again). Safe to call often. */
+export function requestWalletAnnouncements() {
+  if (typeof window === 'undefined') return;
+  if (!discoveryStarted) {
+    discoveryStarted = true;
+    window.addEventListener('eip6963:announceProvider', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ info?: { uuid?: unknown; name?: unknown; icon?: unknown; rdns?: unknown }; provider?: Eip1193 }>).detail;
+      const info = detail?.info;
+      const provider = detail?.provider;
+      if (!info || !provider || typeof provider.request !== 'function') return;
+      const name = typeof info.name === 'string' ? info.name.trim().slice(0, 40) : '';
+      if (!name) return;
+      const rdns = typeof info.rdns === 'string' ? info.rdns.trim().slice(0, 80) : '';
+      const id = rdns || (typeof info.uuid === 'string' ? info.uuid : name);
+      // The icon is shown as an image only: a data URI, never a remote address.
+      const icon = typeof info.icon === 'string' && /^data:image\//i.test(info.icon) ? info.icon : null;
+      const known = announcedById.get(id);
+      if (known && known.provider === provider && known.name === name && known.icon === icon) return;
+      announcedById.set(id, { id, name, icon, rdns, provider });
+      announcedList = [...announcedById.values()];
+      announcedListeners.forEach((l) => l());
+    });
+  }
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+}
+
+function subscribeAnnounced(cb: () => void) {
+  announcedListeners.add(cb);
+  requestWalletAnnouncements();
+  return () => { announcedListeners.delete(cb); };
+}
+
+/** The wallets this browser announced so far (EIP-6963). Empty with an old wallet that only sets window.ethereum. */
+export function useAnnouncedWallets(): AnnouncedWallet[] {
+  return useSyncExternalStore(subscribeAnnounced, () => announcedList, () => NO_WALLETS);
+}
+
+/** Wait briefly for the wallet with this rdns to announce itself (wallets inject at their own pace). */
+function findAnnounced(rdns: string, waitMs = 600): Promise<AnnouncedWallet | null> {
+  requestWalletAnnouncements();
+  const hit = () => announcedList.find((w) => w.rdns === rdns) ?? null;
+  const now = hit();
+  if (now) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = (w: AnnouncedWallet | null) => { announcedListeners.delete(check); clearTimeout(timer); resolve(w); };
+    const check = () => { const w = hit(); if (w) done(w); };
+    const timer = setTimeout(() => done(hit()), waitMs);
+    announcedListeners.add(check);
+  });
+}
+
+// The provider of the live session, for the few calls made outside the hook
+// instance that connected (the account menu's "Switch account").
+let activeProvider: Eip1193 | null = null;
+export function getActiveWalletProvider(): Eip1193 | null {
+  return activeProvider;
+}
 
 export function useWallet() {
   const { wallet, setWallet } = useStore();
@@ -64,7 +143,11 @@ export function useWallet() {
       wcRef.current = null;
     }
     eipRef.current = null;
-    if (typeof window !== 'undefined') localStorage.removeItem(WALLET_TYPE_KEY);
+    activeProvider = null;
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(WALLET_TYPE_KEY);
+      localStorage.removeItem(WALLET_RDNS_KEY);
+    }
     setWallet({ address: null, provider: null, signer: null, balance: '0', collateral: '0', collateralNative: '0' });
   }, [setWallet, removeListeners]);
 
@@ -99,6 +182,7 @@ export function useWallet() {
     const balance = (await rpc.getBalance(address)).toString();
 
     eipRef.current = eip;
+    activeProvider = eip;
     setWallet({ address, provider, signer, balance });
 
     removeListeners();
@@ -137,16 +221,27 @@ export function useWallet() {
     return address;
   }, [setWallet, disconnect, removeListeners]);
 
-  /** Connect an injected (MetaMask-style) browser wallet. */
-  const connect = useCallback(async () => {
-    if (typeof window === 'undefined' || !window.ethereum) {
-      throw new Error('MetaMask not found');
+  /**
+   * Connect a browser wallet. With a choice (the wallet chooser passes the
+   * picked provider) it connects to that wallet. Without one it opens the
+   * chooser and resolves to null: no caller picks a wallet for the user.
+   */
+  const connect = useCallback(async (choice?: WalletChoice): Promise<string | null> => {
+    if (!choice) {
+      useStore.getState().requestConnect();
+      return null;
     }
-    const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as string[];
+    const eip = choice.provider;
+    const accounts = (await eip.request({ method: 'eth_requestAccounts' })) as string[];
     if (!accounts[0]) throw new Error('No account');
-    try {
-      const address = await finishConnect(window.ethereum, accounts[0]);
+    const remember = () => {
       localStorage.setItem(WALLET_TYPE_KEY, 'injected');
+      if (choice.rdns) localStorage.setItem(WALLET_RDNS_KEY, choice.rdns);
+      else localStorage.removeItem(WALLET_RDNS_KEY);
+    };
+    try {
+      const address = await finishConnect(eip, accounts[0]);
+      remember();
       useStore.getState().setWrongChain(false);
       return address;
     } catch (e) {
@@ -241,19 +336,26 @@ export function useWallet() {
           localStorage.removeItem(WALLET_TYPE_KEY);
         }
       })();
-    } else if (type === 'injected' && window.ethereum) {
+    } else if (type === 'injected') {
       (async () => {
         try {
+          // The wallet that was picked in the chooser, when it announced itself
+          // then; otherwise whatever the browser exposes as window.ethereum.
+          const rdns = localStorage.getItem(WALLET_RDNS_KEY);
+          const eip: Eip1193 | undefined = (rdns ? (await findAnnounced(rdns))?.provider : undefined) ?? window.ethereum;
+          if (!eip) return;
           // eth_accounts is non-interactive: it returns the already-authorized
           // account(s) without prompting, or [] if the user disconnected.
-          const accounts = (await window.ethereum!.request({ method: 'eth_accounts' })) as string[];
+          const accounts = (await eip.request({ method: 'eth_accounts' })) as string[];
           if (!accounts?.[0]) {
             localStorage.removeItem(WALLET_TYPE_KEY);
+            localStorage.removeItem(WALLET_RDNS_KEY);
             return;
           }
-          await finishConnect(window.ethereum!, accounts[0]);
+          await finishConnect(eip, accounts[0]);
         } catch {
           localStorage.removeItem(WALLET_TYPE_KEY);
+          localStorage.removeItem(WALLET_RDNS_KEY);
         }
       })();
     }
