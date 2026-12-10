@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useStore } from '@/stores/useStore';
 import { useWallet } from '@/hooks/useWallet';
 import { api, type Trade, type Order } from '@/lib/api';
@@ -178,13 +178,16 @@ export default function PositionsTable() {
     }
   };
 
-  const handleClosePosition = async (pos: typeof positions[0], fraction = 1) => {
-    if (!address) return;
+  // Resolves to what happened, so "Close all" can stop asking once the wallet
+  // owner says no: 'sent' (order signed and sent), 'rejected' (refused in the
+  // wallet), 'failed' (anything else) or 'skipped' (nothing to send).
+  const handleClosePosition = async (pos: typeof positions[0], fraction = 1, quietRefusal = false): Promise<'sent' | 'rejected' | 'failed' | 'skipped'> => {
+    if (!address) return 'skipped';
     const fullSize = Math.abs(Number(pos.size));
     // Integer chain units: a fractional close rounds down and must leave at
     // least 1 unit behind (or close fully instead).
     const size = fraction >= 1 ? fullSize : Math.max(0, Math.floor(fullSize * fraction));
-    if (size <= 0) { toast('Position too small to partially close', 'info'); return; }
+    if (size <= 0) { toast('Position too small to partially close', 'info'); return 'skipped'; }
     const side = Number(pos.size) > 0 ? 'Sell' : 'Buy';
     const mark = tickers[pos.marketId]?.markPrice || 0;
     const { oneClickEnabled, sessionKey } = useAppStore.getState();
@@ -215,13 +218,55 @@ export default function PositionsTable() {
       if (fraction >= 1) {
         for (const ms of [5_000, 14_000]) setTimeout(() => { void pruneClosedBrackets(address, pos.marketId); }, ms);
       }
+      return 'sent';
     } catch (e) {
       const raw = (e as Error).message || '';
       const msg = useOneClick && /insufficient funds|insufficient balance for gas/i.test(raw)
         ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
         : raw;
+      // Declined in the wallet: one plain line, not the wallet library's dump
+      // of the whole transaction.
+      const code = (e as { code?: unknown }).code;
+      if (code === 4001 || code === 'ACTION_REJECTED' || /user (rejected|denied)|rejected the request/i.test(raw)) {
+        if (!quietRefusal) toast(`${pos.symbol} was not closed. You declined the request in your wallet.`, 'info');
+        return 'rejected';
+      }
       toast(`Close failed: ${msg}`, 'error');
+      return 'failed';
     }
+  };
+
+  // Close all: one confirmation that lists the positions, then the same close
+  // as the per-row button for each of them in turn (one signed order each).
+  const [closeAllOpen, setCloseAllOpen] = useState(false);
+  const [closingAll, setClosingAll] = useState(false);
+  const closeAllCancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!closeAllOpen) return;
+    closeAllCancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCloseAllOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [closeAllOpen]);
+
+  const handleCloseAll = async (list: typeof positions) => {
+    if (closingAll || list.length === 0) return;
+    setClosingAll(true);
+    let sent = 0;
+    let refused = false;
+    try {
+      for (const p of list) {
+        const r = await handleClosePosition(p, 1, true);
+        if (r === 'sent') sent++;
+        // Refused in the wallet: do not ask again for the rest.
+        if (r === 'rejected') { refused = true; break; }
+      }
+    } finally {
+      setClosingAll(false);
+      setCloseAllOpen(false);
+    }
+    if (refused) toast(`Close all stopped: you declined a request in your wallet. ${sent} of ${list.length} closing orders sent.`, 'info');
+    else if (sent < list.length) toast(`${sent} of ${list.length} closing orders sent.`, sent > 0 ? 'info' : 'error');
   };
 
   const filteredPositions = hideOtherSymbols
@@ -252,6 +297,172 @@ export default function PositionsTable() {
     : [];
   const visiblePending = pendingOrders.filter(
     (p) => address && p.owner.toLowerCase() === address.toLowerCase() && (!hideOtherSymbols || p.market_id === market.id)
+  );
+
+  // ---- One position, as the table row and the phone card both show it ----
+  const ROE_HINT = 'Unrealised PnL, and under it the PnL as a percentage of the margin this position uses (return on equity).';
+  const MARGIN_HINT = 'Margin in use: the initial margin this position ties up at the mark price, in MRSN.';
+  const NO_LIQ_HINT = 'Your balance covers this position at any price.';
+  const rowOf = (p: typeof positions[0]) => {
+    const size = Number(p.size);
+    const entry = Number(p.entryPrice);
+    const pnl = p.unrealizedPnl || 0;
+    const margin = Number(p.margin) || 0;
+    return {
+      size, entry, pnl, margin,
+      mark: p.markPrice || entry,
+      liq: p.liquidationPrice || 0,
+      // PnL over the margin in use; null when the margin is unknown.
+      roe: margin > 0 ? (pnl / margin) * 100 : null,
+    };
+  };
+  type Row = ReturnType<typeof rowOf>;
+  // Sizes are whole chain units: "41", not "41.0000".
+  const fmtSize = (size: number) => {
+    const a = Math.abs(size);
+    return Number.isInteger(a) ? a.toLocaleString('en-US') : formatNumber(a, 4);
+  };
+  const fmtPnl = (pnl: number) => (Math.abs(pnl) < 0.005 ? '0.00' : `${pnl > 0 ? '+' : ''}${formatNumber(pnl, 2)}`);
+  const fmtRoe = (roe: number | null) => {
+    if (roe == null) return '-';
+    if (Math.abs(roe) < 0.005) return '0.00%';
+    return `${roe > 0 ? '+' : ''}${Math.abs(roe) >= 1000 ? roe.toFixed(0) : roe.toFixed(2)}%`;
+  };
+  const sideTag = (size: number, leverage?: number | null) => (
+    <>
+      <span className={cn('font-medium', size > 0 ? 'text-green' : 'text-red')}>{size > 0 ? 'Long' : 'Short'}</span>
+      {leverage ? (
+        <span className="ml-1.5 text-dim cursor-help font-mono"
+          title="Effective leverage: position value ÷ account equity. Every order in a market joins this one position; the leverage picked on the ticket only sizes each order.">
+          {leverage}x
+        </span>
+      ) : null}
+    </>
+  );
+  // No liquidation price: say why instead of a dash. The sentence is the
+  // tooltip, and a tap shows it too (a phone has no hover).
+  const noLiq = (cls: string) => (
+    <button
+      type="button"
+      title={NO_LIQ_HINT}
+      onClick={() => toast(NO_LIQ_HINT, 'info')}
+      className={cn('inline-block text-dim font-[family-name:var(--font-sans)] font-normal underline decoration-dotted decoration-dim/50 underline-offset-2 cursor-help', cls)}
+    >none at this size</button>
+  );
+  const tpslCell = (p: typeof positions[0], align: 'start' | 'end' = 'end') => {
+    const br = bracketFor(p.marketId);
+    if (!br) {
+      return (
+        <button
+          onClick={() => { setTpslEditFor(tpslEditFor === p.marketId ? null : p.marketId); setTpInput(''); setSlInput(''); }}
+          className="px-2 py-1 text-[10px] font-medium text-dim hover:text-primary border border-border rounded-md hover:border-primary/40 transition-colors whitespace-nowrap"
+        >+ Add</button>
+      );
+    }
+    return (
+      <div className={cn('flex items-center gap-1 flex-wrap', align === 'end' ? 'justify-end' : 'justify-start')}>
+        {br.tp && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-green/10 text-green whitespace-nowrap">
+            TP {formatPrice(Number(br.tp))}
+          </span>
+        )}
+        {br.sl && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-red/10 text-red whitespace-nowrap">
+            SL {formatPrice(Number(br.sl))}
+          </span>
+        )}
+        {/* Edit and remove stay together when the chips wrap. */}
+        <span className="inline-flex items-center whitespace-nowrap">
+          <button
+            onClick={() => { setTpslEditFor(tpslEditFor === p.marketId ? null : p.marketId); setTpInput(br.tp || ''); setSlInput(br.sl || ''); }}
+            className="px-1.5 py-0.5 text-[10px] text-dim hover:text-primary transition-colors"
+          >Edit</button>
+          <button
+            onClick={() => removeBracket(br.id)}
+            aria-label="Remove bracket"
+            className="px-1.5 py-0.5 text-[10px] text-dim hover:text-red transition-colors"
+          >×</button>
+        </span>
+      </div>
+    );
+  };
+  const tpslEditor = (p: typeof positions[0], size: number) => (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span className="text-[10px] text-dim font-medium">Bracket for {p.symbol}</span>
+      <input
+        type="number" value={tpInput} onChange={(e) => setTpInput(e.target.value)}
+        placeholder={size > 0 ? 'TP above mark' : 'TP below mark'}
+        aria-label="Take-profit trigger price"
+        className="w-32 bg-surface border border-border rounded-md px-2 py-1.5 text-[11px] text-foreground font-mono outline-none focus:border-green/40"
+      />
+      <input
+        type="number" value={slInput} onChange={(e) => setSlInput(e.target.value)}
+        placeholder={size > 0 ? 'SL below mark' : 'SL above mark'}
+        aria-label="Stop-loss trigger price"
+        className="w-32 bg-surface border border-border rounded-md px-2 py-1.5 text-[11px] text-foreground font-mono outline-none focus:border-red/40"
+      />
+      <button
+        onClick={() => handleSetTpsl(p)}
+        disabled={tpslSaving}
+        className="px-3 py-1.5 bg-primary text-black rounded-md text-[11px] font-semibold hover:brightness-110 disabled:opacity-50 transition-all"
+      >{tpslSaving ? 'Saving…' : 'Set bracket'}</button>
+      <button
+        onClick={() => setTpslEditFor(null)}
+        className="px-2 py-1.5 text-[11px] text-dim hover:text-foreground transition-colors"
+      >Cancel</button>
+      <span className="text-[10px] text-dim">Closing orders only. Fires while this session is open (instant with one-click trading).</span>
+    </div>
+  );
+  const shareButton = (p: typeof positions[0], v: Row) => (
+    <button
+      onClick={async () => {
+        // Branded PnL card (PNG download): every shared screenshot carries
+        // Mersennet branding.
+        try {
+          const { downloadShareCard } = await import('@/lib/shareCard');
+          const pnlPct = v.entry > 0 ? ((v.mark - v.entry) / v.entry) * 100 * (v.size >= 0 ? 1 : -1) * (p.leverage || 1) : 0;
+          await downloadShareCard({
+            symbol: p.symbol,
+            isLong: v.size >= 0,
+            leverage: p.leverage,
+            entryPrice: v.entry,
+            markPrice: v.mark,
+            pnl: v.pnl,
+            pnlPct,
+          });
+          toast('Share card downloaded', 'success');
+        } catch {
+          // Fallback: plain text to clipboard.
+          const text = `${v.size >= 0 ? 'Long' : 'Short'} ${p.symbol} | Entry: $${formatPrice(v.entry)} | PnL: ${fmtPnl(v.pnl)} | Mersennet Trade`;
+          navigator.clipboard.writeText(text);
+          toast('Trade copied to clipboard', 'info');
+        }
+      }}
+      className="px-1.5 py-1 text-[10px] text-dim hover:text-primary transition-colors rounded"
+      title="Download shareable PnL card"
+      aria-label={`Share ${p.symbol} trade as image`}
+    >
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+    </button>
+  );
+  const partialButtons = (p: typeof positions[0]) => (
+    <div className="flex items-center gap-0.5 justify-end">
+      {[0.25, 0.5, 1].map((f) => (
+        <button
+          key={f}
+          onClick={() => handleClosePosition(p, f)}
+          title={`${f === 1 ? 'Close entire position' : `Close ${f * 100}% of the position`} (${closeSigner})`}
+          className="px-1.5 py-1 text-[9px] font-medium text-dim hover:text-foreground bg-surface-2 rounded border border-border hover:border-foreground/20 transition-colors whitespace-nowrap"
+        >{f === 1 ? '100' : `${f * 100}`}%</button>
+      ))}
+    </div>
+  );
+  const closeButton = (p: typeof positions[0]) => (
+    <button
+      onClick={() => handleClosePosition(p)}
+      title={`Close at market (${closeSigner})`}
+      className="px-2.5 py-1 text-[10px] font-medium bg-red/10 text-red rounded-md hover:bg-red/20 transition-colors whitespace-nowrap"
+    >Close</button>
   );
 
   const TABS: { key: Tab; label: string; count?: number }[] = [
@@ -306,171 +517,77 @@ export default function PositionsTable() {
         </div>
       </div>
 
-      {/* overflow-x-auto so the 8-column positions table scrolls sideways on phones instead of clipping */}
+      {/* overflow-x-auto: a table wider than the panel scrolls sideways inside it, never the page. Positions are cards on a phone. */}
       <div className="flex-1 overflow-y-auto overflow-x-auto">
         {tab === 'positions' && (
           loading ? (
             <SkeletonRows rows={3} />
           ) : filteredPositions.length > 0 ? (
-            <table className="w-full min-w-[640px] text-xs">
+            <>
+            {/* md and up: a table. The Close column stays at the right edge
+                while the others scroll under it in a narrow panel. */}
+            <table className="hidden md:table w-full min-w-[720px] text-xs">
               <thead><tr className="text-dim text-[10px] border-b border-border">
-                <th className="text-left px-3 py-2 font-medium">Market</th>
-                <th className="text-right px-2 py-2 font-medium">Size</th>
-                <th className="text-right px-2 py-2 font-medium">Entry</th>
-                <th className="text-right px-2 py-2 font-medium">Mark</th>
-                <th className="text-right px-2 py-2 font-medium">uPnL</th>
-                <th className="text-right px-2 py-2 font-medium">Liq.</th>
-                <th className="text-right px-2 py-2 font-medium">TP/SL</th>
-                <th className="text-right px-2 py-2 font-medium"></th>
+                <th className="text-left pl-3 pr-1.5 py-2 font-medium">Market</th>
+                <th className="text-right px-1.5 py-2 font-medium">Size</th>
+                <th className="text-right px-1.5 py-2 font-medium leading-tight">Entry<br />Mark</th>
+                <th className="text-right px-1.5 py-2 font-medium leading-tight" title={ROE_HINT}>PnL<br />ROE</th>
+                <th className="text-right px-1.5 py-2 font-medium" title={MARGIN_HINT}>Margin</th>
+                <th className="text-right px-1.5 py-2 font-medium">Liq. price</th>
+                <th className="text-right px-1.5 py-2 font-medium">TP/SL</th>
+                <th className="px-1.5 py-2 font-medium"></th>
+                <th className="sticky right-0 bg-surface text-right pl-1.5 pr-3 py-2 font-medium">
+                  {filteredPositions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setCloseAllOpen(true)}
+                      title="Close every listed position at market, after one confirmation"
+                      className="text-red hover:text-red/80 font-semibold transition-colors whitespace-nowrap"
+                    >Close all</button>
+                  )}
+                </th>
               </tr></thead>
               <tbody>
                 {filteredPositions.map((p, i) => {
-                  const size = Number(p.size);
-                  const entry = Number(p.entryPrice);
-                  const mark = p.markPrice || entry;
-                  const pnl = p.unrealizedPnl || 0;
-                  const liq = p.liquidationPrice || 0;
+                  const v = rowOf(p);
                   return (
                     <Fragment key={p.marketId ?? i}>
-                    <tr className="border-b border-border/30 hover:bg-surface-2/50 transition-colors">
-                      <td className="px-3 py-2.5">
-                        <span className="text-foreground font-semibold">{p.symbol}</span>
-                        <span className={cn('ml-1.5 text-[10px] font-medium', size > 0 ? 'text-green' : 'text-red')}>
-                          {size > 0 ? 'LONG' : 'SHORT'}
-                        </span>
-                        {p.leverage && (
-                          <span className="ml-1 text-[10px] text-dim cursor-help"
-                            title="Effective leverage: position value ÷ account equity. Every order in a market joins this one position; the leverage picked on the ticket only sizes each order.">
-                            {p.leverage}x
-                          </span>
-                        )}
+                    <tr className="group border-b border-border/30 hover:bg-surface-2/50 transition-colors">
+                      <td className="pl-3 pr-1.5 py-2 whitespace-nowrap">
+                        <div className="text-foreground font-semibold">{p.symbol}</div>
+                        <div className="text-[10px]">{sideTag(v.size, p.leverage)}</div>
                       </td>
-                      <td className={cn('px-2 py-2.5 text-right font-mono tabular-nums', size > 0 ? 'text-green' : 'text-red')}>
-                        {formatNumber(Math.abs(size), 4)}
+                      <td className={cn('px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap', v.size > 0 ? 'text-green' : 'text-red')}>
+                        {fmtSize(v.size)}
                       </td>
-                      <td className="px-2 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatPrice(entry)}</td>
-                      <td className="px-2 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatPrice(mark)}</td>
-                      <td className={cn('px-2 py-2.5 text-right font-mono tabular-nums font-semibold', pnl >= 0 ? 'text-green' : 'text-red')}>
-                        {pnl >= 0 ? '+' : ''}{formatNumber(pnl, 2)}
+                      <td className="px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                        <div className="text-foreground/70">{formatPrice(v.entry)}</div>
+                        <div className="text-foreground/70">{formatPrice(v.mark)}</div>
                       </td>
-                      <td className="px-2 py-2.5 text-right text-yellow/70 font-mono tabular-nums text-[11px]">
-                        {liq > 0 ? formatPrice(liq) : '-'}
+                      <td className={cn('px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap', v.pnl >= 0 ? 'text-green' : 'text-red')} title={ROE_HINT}>
+                        <div className="font-semibold">{fmtPnl(v.pnl)}</div>
+                        <div>{fmtRoe(v.roe)}</div>
                       </td>
-                      <td className="px-2 py-2.5 text-right">
-                        {(() => {
-                          const br = bracketFor(p.marketId);
-                          if (!br) {
-                            return (
-                              <button
-                                onClick={() => { setTpslEditFor(tpslEditFor === p.marketId ? null : p.marketId); setTpInput(''); setSlInput(''); }}
-                                className="px-2 py-1 text-[10px] font-medium text-dim hover:text-primary border border-border rounded-md hover:border-primary/40 transition-colors"
-                              >+ Add</button>
-                            );
-                          }
-                          return (
-                            <div className="flex items-center gap-1 justify-end flex-wrap">
-                              {br.tp && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-green/10 text-green">
-                                  TP {formatPrice(Number(br.tp))}
-                                </span>
-                              )}
-                              {br.sl && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-red/10 text-red">
-                                  SL {formatPrice(Number(br.sl))}
-                                </span>
-                              )}
-                              <button
-                                onClick={() => { setTpslEditFor(tpslEditFor === p.marketId ? null : p.marketId); setTpInput(br.tp || ''); setSlInput(br.sl || ''); }}
-                                className="px-1.5 py-0.5 text-[10px] text-dim hover:text-primary transition-colors"
-                              >Edit</button>
-                              <button
-                                onClick={() => removeBracket(br.id)}
-                                aria-label="Remove bracket"
-                                className="px-1 py-0.5 text-[10px] text-dim hover:text-red transition-colors"
-                              >×</button>
-                            </div>
-                          );
-                        })()}
+                      <td className="px-1.5 py-2 text-right text-foreground/70 font-mono tabular-nums whitespace-nowrap" title={MARGIN_HINT}>
+                        {v.margin > 0 ? formatNumber(v.margin, 2) : '-'}
                       </td>
-                      <td className="px-2 py-2.5 text-right">
+                      <td className="px-1.5 py-2 text-right text-yellow/70 font-mono tabular-nums">
+                        {v.liq > 0 ? formatPrice(v.liq) : noLiq('max-w-[4.5rem] text-right leading-tight')}
+                      </td>
+                      <td className="px-1.5 py-2 text-right">{tpslCell(p)}</td>
+                      <td className="px-1.5 py-2 text-right">
                         <div className="flex items-center gap-1 justify-end">
-                          <button
-                            onClick={async () => {
-                              // Branded PnL card (PNG download) — every shared
-                              // screenshot carries Mersennet branding.
-                              try {
-                                const { downloadShareCard } = await import('@/lib/shareCard');
-                                const pnlPct = entry > 0 ? ((mark - entry) / entry) * 100 * (size >= 0 ? 1 : -1) * (p.leverage || 1) : 0;
-                                await downloadShareCard({
-                                  symbol: p.symbol,
-                                  isLong: size >= 0,
-                                  leverage: p.leverage,
-                                  entryPrice: entry,
-                                  markPrice: mark,
-                                  pnl,
-                                  pnlPct,
-                                });
-                                toast('Share card downloaded', 'success');
-                              } catch {
-                                // Fallback: plain text to clipboard.
-                                const text = `${size >= 0 ? 'Long' : 'Short'} ${p.symbol} | Entry: $${formatPrice(entry)} | PnL: ${pnl >= 0 ? '+' : ''}${formatNumber(pnl, 2)} | Mersennet Trade`;
-                                navigator.clipboard.writeText(text);
-                                toast('Trade copied to clipboard', 'info');
-                              }
-                            }}
-                            className="px-1.5 py-1 text-[10px] text-dim hover:text-primary transition-colors rounded"
-                            title="Download shareable PnL card"
-                            aria-label={`Share ${p.symbol} trade as image`}
-                          >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-                          </button>
-                          <div className="flex items-center gap-0.5 justify-end">
-                            {[0.25, 0.5, 1].map((f) => (
-                              <button
-                                key={f}
-                                onClick={() => handleClosePosition(p, f)}
-                                title={`${f === 1 ? 'Close entire position' : `Close ${f * 100}% of the position`} (${closeSigner})`}
-                                className="px-1.5 py-1 text-[9px] font-medium text-dim hover:text-foreground bg-surface-2 rounded border border-border hover:border-foreground/20 transition-colors"
-                              >{f === 1 ? '100' : `${f * 100}`}%</button>
-                            ))}
-                          </div>
-                          <button
-                            onClick={() => handleClosePosition(p)}
-                            title={`Close at market (${closeSigner})`}
-                            className="px-2.5 py-1 text-[10px] font-medium bg-red/10 text-red rounded-md hover:bg-red/20 transition-colors"
-                          >Close</button>
+                          {shareButton(p, v)}
+                          {partialButtons(p)}
                         </div>
+                      </td>
+                      <td className="sticky right-0 bg-surface group-hover:bg-surface-2 transition-colors pl-1.5 pr-3 py-2 text-right">
+                        {closeButton(p)}
                       </td>
                     </tr>
                     {tpslEditFor === p.marketId && (
                       <tr className="border-b border-border/30 bg-surface-2/40">
-                        <td colSpan={8} className="px-3 py-2.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[10px] text-dim uppercase tracking-wider font-medium">Bracket for {p.symbol}</span>
-                            <input
-                              type="number" value={tpInput} onChange={(e) => setTpInput(e.target.value)}
-                              placeholder={size > 0 ? 'TP above mark' : 'TP below mark'}
-                              aria-label="Take-profit trigger price"
-                              className="w-32 bg-surface border border-border rounded-md px-2 py-1.5 text-[11px] text-foreground font-mono outline-none focus:border-green/40"
-                            />
-                            <input
-                              type="number" value={slInput} onChange={(e) => setSlInput(e.target.value)}
-                              placeholder={size > 0 ? 'SL below mark' : 'SL above mark'}
-                              aria-label="Stop-loss trigger price"
-                              className="w-32 bg-surface border border-border rounded-md px-2 py-1.5 text-[11px] text-foreground font-mono outline-none focus:border-red/40"
-                            />
-                            <button
-                              onClick={() => handleSetTpsl(p)}
-                              disabled={tpslSaving}
-                              className="px-3 py-1.5 bg-primary text-black rounded-md text-[11px] font-semibold hover:brightness-110 disabled:opacity-50 transition-all"
-                            >{tpslSaving ? 'Saving…' : 'Set bracket'}</button>
-                            <button
-                              onClick={() => setTpslEditFor(null)}
-                              className="px-2 py-1.5 text-[11px] text-dim hover:text-foreground transition-colors"
-                            >Cancel</button>
-                            <span className="text-[9.5px] text-dim">Closing orders only. Fires while this session is open (instant with one-click trading).</span>
-                          </div>
-                        </td>
+                        <td colSpan={9} className="px-3 py-2.5">{tpslEditor(p, v.size)}</td>
                       </tr>
                     )}
                   </Fragment>
@@ -478,6 +595,61 @@ export default function PositionsTable() {
                 })}
               </tbody>
             </table>
+
+            {/* Phone: one card per position, nothing to scroll sideways. */}
+            <div className="md:hidden">
+              {filteredPositions.length > 1 && (
+                <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+                  <span className="text-[0.75rem] text-dim">{filteredPositions.length} open positions</span>
+                  <button
+                    type="button"
+                    onClick={() => setCloseAllOpen(true)}
+                    className="px-3 text-[0.75rem] font-semibold text-red bg-red/10 rounded-md active:bg-red/20 transition-colors"
+                  >Close all</button>
+                </div>
+              )}
+              {filteredPositions.map((p, i) => {
+                const v = rowOf(p);
+                const cell = 'flex flex-col gap-0.5 min-w-0';
+                const label = 'text-[0.75rem] text-dim';
+                const value = 'text-[13px] font-mono tabular-nums text-foreground/80 truncate';
+                return (
+                  <div key={p.marketId ?? i} className="px-3 py-3 border-b border-border/40" data-testid="position-card">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-foreground">{p.symbol}</div>
+                        <div className="text-[0.75rem]">{sideTag(v.size, p.leverage)}</div>
+                      </div>
+                      <div className={cn('text-right font-mono tabular-nums', v.pnl >= 0 ? 'text-green' : 'text-red')}>
+                        <div className="text-[14px] font-semibold">{fmtPnl(v.pnl)}</div>
+                        <div className="text-[0.75rem]">{fmtRoe(v.roe)} <span className="text-dim font-[family-name:var(--font-sans)]">ROE</span></div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-x-3 gap-y-2 mt-2.5">
+                      <div className={cell}><span className={label}>Size</span><span className={cn(value, v.size > 0 ? 'text-green' : 'text-red')}>{fmtSize(v.size)}</span></div>
+                      <div className={cell}><span className={label}>Entry</span><span className={value}>{formatPrice(v.entry)}</span></div>
+                      <div className={cell}><span className={label}>Mark</span><span className={value}>{formatPrice(v.mark)}</span></div>
+                      <div className={cell}><span className={label}>Margin</span><span className={value}>{v.margin > 0 ? formatNumber(v.margin, 2) : '-'}</span></div>
+                      <div className={cell}>
+                        <span className={label}>Liq. price</span>
+                        {v.liq > 0 ? <span className={cn(value, 'text-yellow/80')}>{formatPrice(v.liq)}</span> : noLiq('!flex items-start self-start text-left text-[13px]')}
+                      </div>
+                      <div className={cn(cell, 'items-start')}>
+                        <span className={label}>TP/SL</span>
+                        {tpslCell(p, 'start')}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-1 mt-2.5">
+                      {shareButton(p, v)}
+                      {partialButtons(p)}
+                      {closeButton(p)}
+                    </div>
+                    {tpslEditFor === p.marketId && <div className="mt-3 pt-3 border-t border-border/40">{tpslEditor(p, v.size)}</div>}
+                  </div>
+                );
+              })}
+            </div>
+            </>
           ) : (
             <EmptyState
               label="No open positions"
@@ -670,6 +842,60 @@ export default function PositionsTable() {
           )
         )}
       </div>
+
+      {closeAllOpen && filteredPositions.length > 0 && (
+        <div
+          className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/70 p-3 sm:p-4"
+          onClick={() => { if (!closingAll) setCloseAllOpen(false); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="close-all-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-surface border border-border rounded-xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 pt-4 pb-3">
+              <h2 id="close-all-title" className="text-[15px] font-semibold text-foreground">
+                Close {filteredPositions.length} {filteredPositions.length === 1 ? 'position' : 'positions'} at market?
+              </h2>
+              <p className="text-[13px] text-dim mt-1 leading-relaxed">
+                One closing order per position, sent one after the other. {oneClickOn ? 'Your one-click key signs them, with no wallet popup.' : 'Your wallet asks you to confirm each one.'}
+              </p>
+            </div>
+            <ul className="mx-4 mb-3 bg-surface-2 border border-border rounded-lg divide-y divide-border/50 max-h-[40vh] overflow-y-auto">
+              {filteredPositions.map((p, i) => {
+                const v = rowOf(p);
+                return (
+                  <li key={p.marketId ?? i} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
+                    <span className="min-w-0 truncate">
+                      <span className="font-semibold text-foreground">{p.symbol}</span>
+                      <span className={cn('ml-2', v.size > 0 ? 'text-green' : 'text-red')}>{v.size > 0 ? 'Long' : 'Short'}</span>
+                      <span className="ml-1.5 font-mono tabular-nums text-foreground/80">{fmtSize(v.size)}</span>
+                    </span>
+                    <span className={cn('font-mono tabular-nums shrink-0', v.pnl >= 0 ? 'text-green' : 'text-red')}>{fmtPnl(v.pnl)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="px-4 pb-4 flex gap-2">
+              <button
+                ref={closeAllCancelRef}
+                type="button"
+                onClick={() => setCloseAllOpen(false)}
+                disabled={closingAll}
+                className="flex-1 h-10 rounded-lg bg-surface-2 border border-border text-[13px] font-medium text-muted hover:text-foreground transition-colors disabled:opacity-50"
+              >Keep them open</button>
+              <button
+                type="button"
+                onClick={() => handleCloseAll(filteredPositions)}
+                disabled={closingAll}
+                className="flex-1 h-10 rounded-lg bg-red/15 border border-red/40 text-[13px] font-semibold text-red hover:bg-red/25 transition-colors disabled:opacity-60"
+              >{closingAll ? 'Closing…' : 'Close all'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

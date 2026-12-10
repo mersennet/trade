@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useState, useRef, useMemo } from 'react';
+import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useStore } from '@/stores/useStore';
 import { useWebSocket } from '@/hooks/useWebSocket';
-import { api, type Market } from '@/lib/api';
+import { api, type Market, type Ticker, type Trade } from '@/lib/api';
+import { startPoll } from '@/lib/poll';
 import { formatPrice, formatNumber, cn } from '@/lib/utils';
 import TokenLogo from '@/components/TokenLogo';
 import PriceAlertBell from '@/components/trade/PriceAlertBell';
@@ -29,15 +30,48 @@ export default function MarketBar() {
     api.getMarkets().then((data) => setMarkets(data.markets || [])).catch(() => {});
   }, []);
 
+  // 24h high / low per market. They come with the REST ticker only (the
+  // WebSocket ticker replaces the store entry and does not carry them), so
+  // they are kept here: read with each market's first ticker, re-read for the
+  // open market every five minutes (old extremes leave the window), and
+  // widened at once by each trade that prints outside the range.
+  const [dayRange, setDayRange] = useState<Record<number, { high: number; low: number }>>({});
+  const keepDayRange = useCallback((id: number, t: Ticker) => {
+    const high = Number(t.high24h);
+    const low = Number(t.low24h);
+    setDayRange((r) => {
+      if (high > 0 && low > 0) return r[id]?.high === high && r[id]?.low === low ? r : { ...r, [id]: { high, low } };
+      // Answered without a range (nothing traded in 24 h): forget an old one.
+      if (t.high24h === null && r[id]) { const next = { ...r }; delete next[id]; return next; }
+      return r;
+    });
+  }, []);
+
   useEffect(() => {
     if (markets.length === 0) return;
     const unsubs: (() => void)[] = [];
     for (const m of markets) {
-      api.getTicker(m.id).then((t) => updateTicker(m.id, t)).catch(() => {});
+      api.getTicker(m.id).then((t) => { updateTicker(m.id, t); keepDayRange(m.id, t); }).catch(() => {});
       unsubs.push(subscribe(`ticker:${m.id}`, (d) => updateTicker(m.id, d as never)));
     }
     return () => unsubs.forEach((u) => u());
-  }, [markets, subscribe, updateTicker]);
+  }, [markets, subscribe, updateTicker, keepDayRange]);
+
+  useEffect(() => {
+    const id = market.id;
+    const stop = startPoll(() => api.getTicker(id).then((t) => keepDayRange(id, t)), 300_000);
+    const unsub = subscribe(`trades:${id}`, (data: unknown) => {
+      const px = Number((data as Trade)?.price);
+      if (!(px > 0)) return;
+      setDayRange((r) => {
+        const cur = r[id];
+        // No range yet: the next REST read sets it (one trade is not a day).
+        if (!cur || (px <= cur.high && px >= cur.low)) return r;
+        return { ...r, [id]: { high: Math.max(cur.high, px), low: Math.min(cur.low, px) } };
+      });
+    });
+    return () => { stop(); unsub(); };
+  }, [market.id, subscribe, keepDayRange]);
 
   useEffect(() => {
     if (!showSelector) return;
@@ -77,11 +111,15 @@ export default function MarketBar() {
   const change24h = currentTicker?.change24h ?? 0;
   const isPositive = change24h >= 0;
 
+  const range = dayRange[market.id];
   const stats = useMemo(() => {
     if (!currentTicker) return null;
     const longs = currentTicker.longAccounts ?? 0;
     const shorts = currentTicker.shortAccounts ?? 0;
     return {
+      // A ticker that carries the range itself wins over the kept one.
+      high24h: Number(currentTicker.high24h) > 0 ? Number(currentTicker.high24h) : range?.high ?? null,
+      low24h: Number(currentTicker.low24h) > 0 ? Number(currentTicker.low24h) : range?.low ?? null,
       markPrice: currentTicker.markPrice,
       oraclePrice: currentTicker.oracleMarkUsd || 0,
       bestBid: currentTicker.bestBid,
@@ -92,7 +130,7 @@ export default function MarketBar() {
       openInterest: currentTicker.openInterest == null ? null : Number(currentTicker.openInterest),
       longPct: longs + shorts > 0 ? Math.round((longs / (longs + shorts)) * 100) : null,
     };
-  }, [currentTicker]);
+  }, [currentTicker, range]);
 
   return (
     <div className="shrink-0">
@@ -298,11 +336,27 @@ export default function MarketBar() {
           {stats.oraclePrice > 0 && stats.oraclePrice !== stats.markPrice && (
             <Stat label="Oracle" value={formatPrice(stats.oraclePrice)} valueClass="text-dim" />
           )}
-          <Stat label="24h Volume" value={formatCompact(stats.volume24h)} />
-          {/* Lower-priority stats hide at narrow desktop widths so Best
+          {/* Lower-priority stats hide at narrower desktop widths so Best
               Bid/Ask never get clipped off the right edge (the row's
-              horizontal scroll has no scrollbar and is undiscoverable). */}
-          <Stat label="24h Trades" value={formatNumber(stats.trades24h, 0)} className="hidden lg:flex" />
+              horizontal scroll has no scrollbar and is undiscoverable).
+              From 1024: high, low, open interest. From 1280: max leverage.
+              From 1360: long/short accounts. From 1536: trade count. */}
+          <Stat
+            label="24h High"
+            value={stats.high24h ? formatPrice(stats.high24h) : '-'}
+            valueClass={stats.high24h ? undefined : 'text-dim'}
+            title="Highest price traded on this book in the last 24 hours"
+            className="hidden lg:flex"
+          />
+          <Stat
+            label="24h Low"
+            value={stats.low24h ? formatPrice(stats.low24h) : '-'}
+            valueClass={stats.low24h ? undefined : 'text-dim'}
+            title="Lowest price traded on this book in the last 24 hours"
+            className="hidden lg:flex"
+          />
+          <Stat label="24h Volume" value={formatCompact(stats.volume24h)} />
+          <Stat label="24h Trades" value={formatNumber(stats.trades24h, 0)} className="hidden 2xl:flex" />
 
           {tradeMode === 'perps' && (
             <>
@@ -315,7 +369,7 @@ export default function MarketBar() {
                 title={market.marginEnforced
                   ? 'Initial margin 10% of notional, maintenance 5%'
                   : 'From block 1,605,600 (Sun 20 Sep): 10% initial margin. Until then the chain enforces no margin. Keep positions inside this limit anyway.'}
-                className="hidden lg:flex"
+                className="hidden xl:flex"
               />
               <Stat label="Open Interest" value={stats.openInterest == null ? '-' : formatCompact(stats.openInterest)} className="hidden lg:flex" title="Sum of long positions at the mark, read from chain accounts every minute" />
               {stats.longPct !== null && (
@@ -323,7 +377,7 @@ export default function MarketBar() {
                   label="L/S Accounts"
                   value={`${stats.longPct}% / ${100 - stats.longPct}%`}
                   valueClass={stats.longPct >= 50 ? 'text-green' : 'text-red'}
-                  className="hidden xl:flex"
+                  className="hidden min-[1360px]:flex"
                 />
               )}
             </>
@@ -348,7 +402,8 @@ export default function MarketBar() {
 function Stat({ label, value, valueClass, className, title }: { label: string; value: React.ReactNode; valueClass?: string; className?: string; title?: string }) {
   return (
     <div className={cn('flex flex-col justify-center gap-0.5 shrink-0 min-w-0', className)} title={title}>
-      <span className="text-[9.5px] uppercase tracking-wider text-dim leading-none whitespace-nowrap">{label}</span>
+      {/* 12 px, normal case: the calm look's floor (was 9.5 px spaced capitals) */}
+      <span className="text-[0.75rem] text-dim leading-none whitespace-nowrap">{label}</span>
       <span className={cn('font-mono font-medium tabular-nums text-[12px] text-foreground leading-none whitespace-nowrap', valueClass)}>
         {value}
       </span>

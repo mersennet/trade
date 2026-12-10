@@ -1,7 +1,8 @@
 /**
- * Announcement bar content. Add an entry here to broadcast it; users can
- * dismiss each announcement individually (persisted by id); the bar shows
- * the newest undismissed one and does not rotate.
+ * Announcement bar content. Add an entry here to broadcast it. The bar shows
+ * the three newest entries that apply, one at a time, about 12 seconds each
+ * (see AnnouncementBar); dismissing the bar hides every entry that applies
+ * (persisted by id), so it stays away until a new entry is added.
  */
 import type { ClobProtocol } from '@/lib/api';
 
@@ -10,6 +11,8 @@ export interface Announcement {
   /** Optional bold, upper-case lead-in before the text ("Next protocol upgrade:") so a time-critical line pops. */
   lead?: string;
   text: string;
+  /** The same message in about 40 characters, for a phone-wide bar (the whole line is the link there). Without it the text is cut with an ellipsis. */
+  short?: string;
   link?: { href: string; label: string };
   /**
    * Optional gate on live protocol state so an entry appears / disappears at
@@ -22,9 +25,24 @@ export interface Announcement {
   showWhen?: (p: ClobProtocol | null, armed: Set<number>) => boolean;
 }
 
-// One live item at a time: the bar shows the newest undismissed entry and
-// never rotates (motion on a trading screen costs attention). Newest first.
+// Newest first. The first three that apply take turns; a visitor who asked
+// for reduced motion sees only the first. Entries gated on a protocol switch
+// (showWhen) sit above the standing ones so they lead while they apply.
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    // For traders: the weekly sprint (indexer award every Monday 00:00 UTC; amounts as on /points and /leaderboard).
+    id: 'weekly-sprint-2026-12',
+    text: 'Top 3 traders by volume this week earn 3,000, 2,000 and 1,000 points.',
+    short: 'Top 3 by volume this week earn points',
+    link: { href: '/leaderboard', label: 'See the standings' },
+  },
+  {
+    // For newcomers: where the first MRSN comes from.
+    id: 'faucet-first-order-2026-12',
+    text: 'New here? Claim free testnet MRSN and place a first order.',
+    short: 'New here? Claim free testnet MRSN',
+    link: { href: '/faucet', label: 'Open the faucet' },
+  },
   {
     // The day after test USDC stops counting as margin (block 2,670,700).
     id: 'usdc-margin-off-live-2026-10-16',
@@ -56,6 +74,7 @@ export const ANNOUNCEMENTS: Announcement[] = [
     // After the 3 Oct switch.
     id: 'validators-50-live-2026-10-03',
     text: 'Validator set limit: 50 slots | register a node with 1,000 MRSN self-stake and it produces blocks from the next hourly epoch. Node operators earn 500 points a day.',
+    short: 'Run a validator: 50 slots, 500 points a day',
     link: { href: 'https://docs.mersennet.com/validators/run-a-node/', label: 'Become a validator' },
     showWhen: (p) => !!p && p.height >= 2127600,
   },
