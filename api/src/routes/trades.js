@@ -5,36 +5,63 @@ const { sendError } = require('../middleware/httpError');
 
 const router = Router();
 
+const FILLS_CSV_HEADER = 'Date,Market,Side,Price,Size,Notional,Role,Block';
+
+/**
+ * The fills export as CSV text: one line per fill of `address`, newest first.
+ *   Date      the block's time, ISO 8601 (UTC)
+ *   Market    symbol, for example BTC/USD
+ *   Side      buy or sell as `address` traded it (the stored side is the
+ *             taker's: for the maker the fill is the opposite)
+ *   Price     USD per unit of the base asset
+ *   Size      units of the base asset
+ *   Notional  price times size, in USD
+ *   Role      taker or maker (a wallet that filled its own order is the taker)
+ *   Block     the block the fill is in
+ *
+ * No fee column. This testnet charges no trading fee, and the trades table has
+ * no fee in it on any chain: the column that was here was 0.05% of notional,
+ * a number nobody was charged. On a chain whose order book charges a fee
+ * (mersennet_orders_getProtocol answers `tradingFees.active`), the amount
+ * would have to be stored per fill by the indexer when it reads the block's
+ * trade events, at the maker and taker rates in force at that block, and
+ * exported from that column. The CashFlow column (signed notional by the
+ * taker's side, which was the wrong sign for the maker) is gone too.
+ */
+function fillsCsv(address, rows) {
+  const addr = String(address).toLowerCase();
+  const marketMap = {};
+  for (const m of chain.MARKETS) marketMap[m.id] = m.symbol;
+  const lines = [FILLS_CSV_HEADER];
+  for (const r of rows) {
+    const date = new Date(r.block_timestamp).toISOString();
+    const market = marketMap[r.market_id] || `Market #${r.market_id}`;
+    const price = chain.toHumanPrice(r.market_id, r.price);
+    const size = (() => { try { return Number(BigInt(String(r.size))); } catch { return Number(r.size) || 0; } })();
+    const isTaker = String(r.taker).toLowerCase() === addr;
+    const takerSide = r.side === 'sell' ? 'sell' : 'buy';
+    const side = isTaker ? takerSide : takerSide === 'buy' ? 'sell' : 'buy';
+    // Rounded to 8 decimals: 59.06 x 3 is 177.18, not 177.17999999999998.
+    const notional = Number((price * size).toFixed(8));
+    lines.push([date, market, side, price, size, notional, isTaker ? 'taker' : 'maker', r.block_number].join(','));
+  }
+  return lines.join('\n');
+}
+
 router.get('/export/:address', async (req, res) => {
   try {
     const addr = req.params.address.toLowerCase();
     const result = await pool.query(
-      `SELECT t.block_timestamp, t.market_id, t.side, t.price, t.size
+      `SELECT t.block_number, t.block_timestamp, t.market_id, t.taker, t.side, t.price, t.size
        FROM trades t
        WHERE t.taker = $1 OR t.maker = $1
        ORDER BY t.block_timestamp DESC`,
       [addr]
     );
 
-    const marketMap = {};
-    for (const m of chain.MARKETS) marketMap[m.id] = m.symbol;
-
-    const lines = ['Date,Market,Side,Price,Size,Fee,CashFlow'];
-    for (const r of result.rows) {
-      const date = new Date(r.block_timestamp).toISOString();
-      const market = marketMap[r.market_id] || `Market #${r.market_id}`;
-      const price = chain.toHumanPrice(r.market_id, r.price);
-      const size  = (() => { try { return Number(BigInt(String(r.size))); } catch { return Number(r.size) || 0; } })();
-      const fee = (price * size * 0.0005).toFixed(6);
-      // Cash-flow PnL model (same as the leaderboard): a sell brings cash in,
-      // a buy sends cash out. Summed over a flat position this IS realized PnL.
-      const cashFlow = (r.side === 'sell' ? 1 : -1) * price * size;
-      lines.push(`${date},${market},${r.side},${price},${size},${fee},${cashFlow}`);
-    }
-
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="trades-${addr}.csv"`);
-    res.send(lines.join('\n'));
+    res.send(fillsCsv(addr, result.rows));
   } catch (e) {
     sendError(res, e, 'trades');
   }
@@ -141,3 +168,5 @@ router.get('/user/:address', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.fillsCsv = fillsCsv;
+module.exports.FILLS_CSV_HEADER = FILLS_CSV_HEADER;

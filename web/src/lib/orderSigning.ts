@@ -42,7 +42,12 @@ export interface PlacedOrder {
   price: string;
   size: string;
   tif: Tif;
+  /** The block the transaction is in, from its receipt; null when the receipt did not say. */
+  blockNumber?: number | null;
 }
+
+/** What `onSent` is told: the hash the chain accepted and the order as encoded (chain units). */
+export interface SentOrderTx { txHash: string; price: string; size: string }
 
 /** Maker-order options for placeOrderExt (post-only / good-till-date). */
 export interface MakerFlags {
@@ -132,6 +137,10 @@ export async function placeOrderOnChain(
     // Optional session key (no-popup signing). When set, signs with this key
     // directly against the chain RPC and ignores `signerSource`.
     sessionKey?: string;
+    // Told once the chain has accepted the transaction (its hash is known),
+    // before the receipt is awaited: the order form's status line shows "Sent"
+    // from here. Only a listener: it cannot change or fail the order.
+    onSent?: (sent: SentOrderTx) => void;
   },
 ): Promise<PlacedOrder> {
   const { ethers } = await import('ethers');
@@ -201,6 +210,7 @@ export async function placeOrderOnChain(
     data,
     gasLimit: 300_000,
   });
+  try { params.onSent?.({ txHash: tx.hash, price, size }); } catch { /* a listener never breaks the order */ }
   const receipt = await waitMined(tx);
   if (receipt && receipt.status === 0) {
     throw new Error('The order book refused this order after it was sent (the book moved between the check and the block). Nothing was placed; try again.');
@@ -213,6 +223,7 @@ export async function placeOrderOnChain(
     price,
     size,
     tif,
+    blockNumber: receipt && typeof receipt.blockNumber === 'number' ? receipt.blockNumber : null,
   };
 }
 
@@ -422,9 +433,9 @@ export async function cancelOrderOnChain(
  * transaction reverted; report that as a status-0 receipt so callers can say
  * what happened in words.
  */
-async function waitMined(tx: { wait: (confirms?: number) => Promise<unknown> }): Promise<{ status?: number | null } | null> {
+async function waitMined(tx: { wait: (confirms?: number) => Promise<unknown> }): Promise<{ status?: number | null; blockNumber?: number | null } | null> {
   try {
-    return (await tx.wait(1)) as { status?: number | null } | null;
+    return (await tx.wait(1)) as { status?: number | null; blockNumber?: number | null } | null;
   } catch (e) {
     if ((e as { code?: string }).code === 'CALL_EXCEPTION') return { status: 0 };
     throw e;
