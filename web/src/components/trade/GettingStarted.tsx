@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { faucetUrl } from '@/lib/links';
 import { useStore } from '@/stores/useStore';
 import { useWallet } from '@/hooks/useWallet';
@@ -15,7 +15,20 @@ import { cn } from '@/lib/utils';
  * count and the list agree ("2 of 5 done" used to show four rows). Pending
  * steps carry their number, not an empty circle: an empty circle reads as a
  * radio button and invites a click that does nothing.
+ *
+ * Once the first order has been placed (or four steps are done) the list has
+ * done its job: it folds to one line naming the step that is left and opens
+ * again on click. The × hides it for good for that wallet.
  */
+const dismissKey = (address: string) => `mersennet-trade_onboarding_done_${address.toLowerCase()}`;
+const firstOrderKey = (address: string) => `mersennet-trade_first_order_${address.toLowerCase()}`;
+const readFlag = (key: string) => {
+  try { return localStorage.getItem(key) === '1'; } catch { return false; }
+};
+const writeFlag = (key: string) => {
+  try { localStorage.setItem(key, '1'); } catch { /* storage unavailable: lasts for this visit */ }
+};
+
 export default function GettingStarted() {
   const { address, isConnected } = useWallet();
   const balance = useStore((s) => Number(s.wallet.balance) || 0);
@@ -28,10 +41,32 @@ export default function GettingStarted() {
   const requestFirstOrder = useStore((s) => s.requestFirstOrder);
   const marketBase = useStore((s) => s.market.base);
   const requestConnect = useStore((s) => s.requestConnect);
-  const [dismissed, setDismissed] = useState(() => {
-    if (typeof window === 'undefined' || !address) return false;
-    return localStorage.getItem(`mersennet-trade_onboarding_done_${address.toLowerCase()}`) === '1';
-  });
+  const positionsOwner = useStore((s) => s.positionsOwner);
+  // Both flags are per wallet, and the wallet reconnects after the first
+  // render: they are read when the address changes, not once at mount.
+  const [flags, setFlags] = useState<{ address: string | null; dismissed: boolean; ordered: boolean }>(
+    { address: null, dismissed: false, ordered: false },
+  );
+  const [expanded, setExpanded] = useState(false);
+  const account = address ?? null;
+  if (flags.address !== account) {
+    setFlags({
+      address: account,
+      dismissed: !!account && readFlag(dismissKey(account)),
+      ordered: !!account && readFlag(firstOrderKey(account)),
+    });
+    setExpanded(false);
+  }
+  // An open position or resting order proves the first order; remember it, so
+  // the step stays done after the position is closed or the order fills.
+  const hasOrderNow = !!address
+    && ((positions.length > 0 && positionsOwner === address.toLowerCase())
+      || orders.some((o) => o.owner?.toLowerCase() === address.toLowerCase()));
+  if (hasOrderNow && flags.address === account && !flags.ordered) setFlags({ ...flags, ordered: true });
+  useEffect(() => {
+    if (address && hasOrderNow) writeFlag(firstOrderKey(address));
+  }, [address, hasOrderNow]);
+  const dismissed = flags.dismissed;
 
   // Before a wallet is connected the whole ramp is one step; make it the
   // obvious first action instead of an empty account panel.
@@ -96,7 +131,7 @@ export default function GettingStarted() {
     },
     {
       label: 'Place first order',
-      done: positions.length > 0 || orders.length > 0,
+      done: hasOrderNow || flags.ordered,
       // Prefill the smallest real trade — a 1-unit market buy on the selected
       // market — and bring the ticket on screen; the user only presses Buy.
       action: collateral > 0 ? (
@@ -113,21 +148,70 @@ export default function GettingStarted() {
   const currentIdx = steps.findIndex((s) => !s.done);
 
   const dismiss = () => {
-    localStorage.setItem(`mersennet-trade_onboarding_done_${address.toLowerCase()}`, '1');
-    setDismissed(true);
+    writeFlag(dismissKey(address));
+    setFlags((f) => ({ ...f, dismissed: true }));
   };
 
-  return (
-    <div className="bg-surface border border-primary/20 rounded-xl md:rounded-none md:border-0 md:border-b p-3 shrink-0">
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-[11px] font-semibold text-foreground">
-          Getting started <span className="text-dim font-normal">· {doneCount} of {steps.length} done</span>
-        </p>
+  const firstOrderDone = steps[steps.length - 1].done;
+  const collapsible = firstOrderDone || doneCount >= 4;
+  const collapsed = collapsible && !expanded;
+  const next = steps[currentIdx];
+
+  const dismissButton = (
+    <button
+      onClick={dismiss}
+      aria-label="Hide the getting started checklist for good"
+      title="Hide for good"
+      className="text-dim hover:text-foreground text-xs leading-none px-1 py-1 shrink-0"
+    >×</button>
+  );
+
+  if (collapsed) {
+    return (
+      <div className="bg-surface border border-primary/20 rounded-xl md:rounded-none md:border-0 md:border-b px-3 py-1.5 shrink-0 flex items-center gap-1" data-testid="getting-started">
         <button
-          onClick={dismiss}
-          aria-label="Dismiss getting-started checklist"
-          className="text-dim hover:text-foreground text-xs leading-none px-1"
-        >×</button>
+          onClick={() => setExpanded(true)}
+          aria-expanded={false}
+          aria-label={`Getting started: ${doneCount} of ${steps.length} done. Next: ${next.label}. Show the checklist`}
+          title="Getting started: show the checklist"
+          className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-[10px] text-dim hover:text-foreground transition-colors py-0.5"
+        >
+          {/* The 280 px desktop column has no room for the title: the list
+              icon stands in for it there; a phone shows the whole line. */}
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-primary min-[360px]:max-md:hidden" aria-hidden>
+            <path d="m3 7 2 2 4-4" /><path d="m3 17 2 2 4-4" /><line x1="13" y1="7" x2="21" y2="7" /><line x1="13" y1="17" x2="21" y2="17" />
+          </svg>
+          <span className="truncate">
+            <span className="hidden min-[360px]:max-md:inline"><span className="font-semibold text-foreground">Getting started</span>{' · '}</span>
+            {doneCount} of {steps.length}{' · '}
+            <span className="text-foreground">{next.label}</span>
+          </span>
+          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="shrink-0" aria-hidden><polyline points="6 9 12 15 18 9" /></svg>
+        </button>
+        {dismissButton}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-surface border border-primary/20 rounded-xl md:rounded-none md:border-0 md:border-b p-3 shrink-0" data-testid="getting-started">
+      <div className="flex items-center justify-between mb-2">
+        {collapsible ? (
+          <button
+            onClick={() => setExpanded(false)}
+            aria-expanded
+            title="Fold the checklist"
+            className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground hover:text-primary-bright transition-colors"
+          >
+            <span>Getting started <span className="text-dim font-normal">· {doneCount} of {steps.length} done</span></span>
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="text-dim rotate-180"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+        ) : (
+          <p className="text-[11px] font-semibold text-foreground">
+            Getting started <span className="text-dim font-normal">· {doneCount} of {steps.length} done</span>
+          </p>
+        )}
+        {dismissButton}
       </div>
       <div className="space-y-1.5">
         {steps.map((s, i) => (
