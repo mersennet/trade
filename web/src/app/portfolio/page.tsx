@@ -1,15 +1,15 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { cn, formatNumber, formatPrice } from '@/lib/utils';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { cn, formatNumber, formatPoints, formatPrice, formatUsd } from '@/lib/utils';
 import { useWallet } from '@/hooks/useWallet';
-import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker } from '@/lib/api';
+import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker, type AccountSummary, type AccountHistory } from '@/lib/api';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/stores/useStore';
 import TokenLogo from '@/components/TokenLogo';
 import EmptyState, { SkeletonRows } from '@/components/shared/EmptyState';
 import EquityCurve from '@/components/shared/EquityCurve';
-import { buildEquityCurve } from '@/lib/pnl';
+import { RESULT_TOOLTIP, formatReturn, formatSigned, historyStartText, periodResult, returnOnDeposits } from '@/lib/pnl';
 import { startPoll } from '@/lib/poll';
 import { readVault, type VaultOnChain } from '@/lib/makerVault';
 
@@ -55,6 +55,10 @@ export default function PortfolioPage() {
   const [data, setData] = useState<PortfolioMarginData | null>(null);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<TraderProfile | null>(null);
+  const [summary, setSummary] = useState<AccountSummary | null>(null);
+  // The address whose summary call has answered or failed (the snapshot stands in only after that).
+  const [summaryDoneFor, setSummaryDoneFor] = useState<string | null>(null);
+  const [history, setHistory] = useState<AccountHistory | null>(null);
   const [vault, setVault] = useState<VaultOnChain | null>(null);
 
   const refresh = useCallback(async () => {
@@ -74,9 +78,35 @@ export default function PortfolioPage() {
     refresh();
     if (address) {
       api.getTraderProfile(address).then(setProfile).catch(() => {});
+      // The same call as the account page, so "Result" here is the number shown there.
+      api.getAccountSummary(address).then(setSummary).catch(() => {}).finally(() => setSummaryDoneFor(address));
+      api.getAccountHistory(address).then(setHistory).catch(() => {});
       return startPoll(refresh, 10000);
     }
   }, [refresh, address]);
+
+  // Trading performance: the exchange result (equity on the order book plus
+  // withdrawals minus deposits). Live from the account summary; the hourly
+  // snapshots draw the line, and stand in for the figure if the summary fails.
+  const perf = useMemo(() => {
+    const mine = (a?: string | null) => !!a && !!address && a.toLowerCase() === address.toLowerCase();
+    const exchange = mine(summary?.address) ? summary?.products.find((p) => p.key === 'exchange') : undefined;
+    const recorded = mine(history?.address) ? history : null;
+    const live = exchange && exchange.mrsn != null ? exchange.mrsn : null;
+    // Until the summary has answered nothing is shown: the figure must not jump from
+    // the last snapshot (up to 10 minutes old) to the live one a moment later.
+    const fallback = summaryDoneFor === address ? recorded?.latest ?? null : null;
+    const result = live ?? fallback?.result ?? null;
+    const deposited = (live != null ? exchange?.detail?.deposited : undefined) ?? fallback?.deposited ?? null;
+    const points = recorded?.points ?? [];
+    const curve = periodResult(points, null).curve;
+    // The line ends on the figure in the header.
+    if (live != null && summary && curve.length > 0) {
+      const at = Math.floor(new Date(summary.updatedAt).getTime() / 1000);
+      if (Number.isFinite(at) && at > curve[curve.length - 1].time) curve.push({ time: at, value: live });
+    }
+    return { result, returnPct: returnOnDeposits(result, deposited), points, curve };
+  }, [summary, summaryDoneFor, history, address]);
 
   if (!isConnected) {
     return (
@@ -89,7 +119,7 @@ export default function PortfolioPage() {
           <div className="flex-1">
             <p className="text-sm text-foreground font-semibold">Connect a wallet to see your portfolio</p>
             <p className="text-xs text-dim mt-1 leading-relaxed">
-              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your equity curve, all read from the chain.
+              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your trading result, all read from the chain.
               New here? <Link href="/faucet" className="text-primary hover:underline">Claim testnet MRSN</Link>, deposit it as collateral from the account panel, and place a first order on <Link href="/trade" className="text-primary hover:underline">Trade</Link>.
             </p>
           </div>
@@ -158,32 +188,34 @@ export default function PortfolioPage() {
             </div>
           </div>
 
-          {/* Trading performance: realized cash-flow PnL curve + headline stats
-              from the indexer leaderboard (same model as the analytics page) */}
-          {profile && (profile.recentTrades?.length ?? 0) > 0 && (
-            <div className="bg-surface border border-border rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Trading Performance</h3>
-                <div className="flex items-center gap-4 text-[11px] font-mono">
-                  {(() => {
-                    const all = profile.stats?.['alltime'] || {};
-                    const pnl = Number(all.pnl ?? 0);
-                    const wins = Number(all.win_count ?? 0);
-                    const losses = Number(all.loss_count ?? 0);
-                    const decided = wins + losses;
-                    return (
-                      <>
-                        <span className="text-dim">Realized PnL <span className={cn('font-semibold', pnl >= 0 ? 'text-green' : 'text-red')}>{pnl >= 0 ? '+' : ''}{formatNumber(pnl, 2)}</span></span>
-                        <span className="text-dim">Win rate <span className="text-foreground">{decided > 0 ? `${Math.round((wins / decided) * 100)}%` : '-'}</span></span>
-                        <span className="text-dim">Volume <span className="text-foreground">{formatNumber(Number(all.volume ?? 0), 0)}</span></span>
-                      </>
-                    );
-                  })()}
+          {/* Trading performance: the exchange result, its return on deposits, and
+              the wallet's volume and trade count from the leaderboard. Shown once the
+              wallet has traded (only those wallets have a result history). */}
+          {(() => {
+            const all = (profile && profile.address.toLowerCase() === (address || '').toLowerCase() && profile.stats?.['alltime']) || null;
+            const trades = Number(all?.trade_count ?? 0);
+            if (perf.result == null || (trades <= 0 && perf.points.length === 0)) return null;
+            const { result, returnPct, points, curve } = perf;
+            return (
+              <div className="bg-surface border border-border rounded-xl p-4" data-testid="trading-performance">
+                <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                  <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Trading Performance</h3>
+                  <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono">
+                    <span className="text-dim cursor-help" title={RESULT_TOOLTIP}>Result <span className={cn('font-semibold', result >= 0 ? 'text-green' : 'text-red')}>{formatSigned(result)} MRSN</span></span>
+                    <span className="text-dim cursor-help" title="The result as a percentage of everything you deposited">Return on deposits <span className={cn(returnPct == null || returnPct === 0 ? 'text-foreground' : returnPct > 0 ? 'text-green' : 'text-red')}>{formatReturn(returnPct)}</span></span>
+                    <span className="text-dim" title="Notional traded at USD-quoted prices">Volume <span className="text-foreground">{formatUsd(Number(all?.volume ?? 0))}</span></span>
+                    <span className="text-dim">Trades <span className="text-foreground">{formatPoints(trades)}</span></span>
+                  </div>
                 </div>
+                {curve.length >= 2 ? (
+                  <EquityCurve data={curve} height={160} />
+                ) : (
+                  <p className="text-xs text-dim py-6 text-center">{historyStartText(points)}</p>
+                )}
+                <p className="text-[10px] text-dim mt-2">{RESULT_TOOLTIP}</p>
               </div>
-              <EquityCurve data={buildEquityCurve(profile.recentTrades || [])} height={160} />
-            </div>
-          )}
+            );
+          })()}
 
           {/* Collateral Breakdown */}
           <div className="bg-surface border border-border rounded-xl overflow-hidden">

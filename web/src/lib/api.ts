@@ -118,6 +118,7 @@ export const api = {
   getAdoption: () => memo('adoption', 60_000, () => apiFetch<AdoptionStats>('/stats/adoption')),
   getNetworkFees: () => memo('network-fees', 30_000, () => apiFetch<NetworkFees>('/stats/fees')),
   getAccountSummary: (addr: string) => apiFetch<AccountSummary>(`/account/${addr}/summary`),
+  getAccountHistory: (addr: string) => apiFetch<AccountHistory>(`/account/${addr}/history`),
   getRevenue: (adminKey: string) => apiFetch<RevenueReport>('/admin/revenue', { headers: { 'X-Admin-Key': adminKey } }),
   getPointsLeaderboard: (season = 1) => apiFetch<{ leaderboard: PointsEntry[] }>(`/points/leaderboard/season/${season}?limit=100`),
   getSprint: () => memo('sprint', 15_000, () => apiFetch<SprintStatus>('/points/sprint')),
@@ -338,8 +339,26 @@ export interface SignedOrderSubmit {
   sl_price?: string;
   reduce_only?: boolean;
 }
-export interface LeaderboardResponse { traders: LeaderboardEntry[]; total: number; period: string; }
-export interface LeaderboardEntry { rank: number; address: string; pnl: number; pnlPct: number; volume: number; trades: number; wins: number; losses: number; winRate: string; }
+/**
+ * `pnlSince`: the time the period's result is measured from (ISO; null for all time or while
+ * nothing is recorded). `pnlHistoryShort`: the result history is still shorter than the period.
+ */
+export interface LeaderboardResponse { traders: LeaderboardEntry[]; total: number; period: string; pnlSince?: string | null; pnlHistoryShort?: boolean; }
+/**
+ * `pnl` is the wallet's exchange result over the period in MRSN (equity on the order book plus
+ * withdrawals minus deposits), `pnlPct` that result as a percentage of its deposits.
+ * `winRate` is always "-" now: the API keeps the field for pages that still print it.
+ */
+export interface LeaderboardEntry { rank: number; address: string; pnl: number; pnlPct: number; volume: number; trades: number; winRate: string; }
+/** One hourly snapshot of a wallet's exchange result. */
+export interface ResultPoint { time: string; result: number; }
+/** GET /account/:address/history. Empty for a wallet that is not on the leaderboard. */
+export interface AccountHistory {
+  address: string;
+  points: ResultPoint[];
+  latest: { time: string; result: number; equity: number; deposited: number; withdrawn: number } | null;
+  updateMinutes: number;
+}
 /** Raw leaderboard row per period — pg returns NUMERIC columns as strings. */
 export interface TraderStatRow {
   period?: string;

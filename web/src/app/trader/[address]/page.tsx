@@ -1,10 +1,10 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { api, type TraderProfile, type TraderStatRow, type Trade } from '@/lib/api';
+import { api, type TraderProfile, type TraderStatRow, type AccountHistory } from '@/lib/api';
 import EquityCurve from '@/components/shared/EquityCurve';
-import { buildEquityCurve } from '@/lib/pnl';
-import { formatNumber, shortenAddress, cn } from '@/lib/utils';
+import { DAY_MS, RESULT_TOOLTIP, formatDay, formatReturn, formatSigned, historyStartText, periodResult, returnOnDeposits } from '@/lib/pnl';
+import { formatNumber, formatPoints, formatUsd, formatUtcShort, shortenAddress, cn } from '@/lib/utils';
 
 type Period = '24h' | '7d' | '30d' | 'all';
 
@@ -13,35 +13,20 @@ type Period = '24h' | '7d' | '30d' | 'all';
 const PERIOD_KEY: Record<Period, string> = {
   '24h': 'daily', '7d': 'weekly', '30d': 'monthly', 'all': 'alltime',
 };
+const PERIOD_MS: Record<Period, number | null> = {
+  '24h': DAY_MS, '7d': 7 * DAY_MS, '30d': 30 * DAY_MS, 'all': null,
+};
 
 const num = (v: number | string | undefined): number => {
   const n = typeof v === 'string' ? Number(v) : v ?? 0;
   return Number.isFinite(n) ? (n as number) : 0;
 };
 
-// Real per-period stats straight from the indexer-maintained leaderboard row.
+// Volume and trade count of the period, from the indexer's leaderboard row
+// (absent when the wallet made no trade in the window).
 function readStats(stats: Record<string, TraderStatRow>, period: Period) {
   const row = stats[PERIOD_KEY[period]];
-  const wins = num(row?.win_count);
-  const losses = num(row?.loss_count);
-  const decided = wins + losses;
-  const grossProfit = Math.max(0, num(row?.best_trade));
-  const grossLoss = Math.abs(Math.min(0, num(row?.worst_trade)));
-  return {
-    hasData: !!row,
-    totalTrades: num(row?.trade_count),
-    totalPnl: num(row?.pnl),
-    pnlPct: num(row?.pnl_pct),
-    totalVolume: num(row?.volume),
-    winRate: decided > 0 ? (wins / decided) * 100 : 0,
-    bestTrade: num(row?.best_trade),
-    worstTrade: num(row?.worst_trade),
-    maxDrawdown: num(row?.max_drawdown),
-    avgSize: num(row?.trade_count) > 0 ? num(row?.volume) / num(row?.trade_count) : 0,
-    // Profit factor = gross profit / gross loss. We only have best/worst trade
-    // server-side, so this is a coarse proxy; '-' when no losses recorded.
-    profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
-  };
+  return { totalTrades: num(row?.trade_count), totalVolume: num(row?.volume) };
 }
 
 export default function TraderProfilePage() {
@@ -49,23 +34,37 @@ export default function TraderProfilePage() {
   const router = useRouter();
   const address = params.address as string;
   const [profile, setProfile] = useState<TraderProfile | null>(null);
+  const [history, setHistory] = useState<AccountHistory | null>(null);
   const [period, setPeriod] = useState<Period>('all');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!address) return;
+    let cancelled = false;
     setLoading(true);
-    api.getTraderProfile(address)
-      .then(setProfile)
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    // Both before anything is drawn: the chart and the figures come from the history.
+    Promise.all([
+      api.getTraderProfile(address).catch(() => null),
+      api.getAccountHistory(address).catch(() => null),
+    ]).then(([p, h]) => {
+      if (cancelled) return;
+      setProfile(p);
+      setHistory(h);
+      setLoading(false);
+    });
+    return () => { cancelled = true; };
   }, [address]);
 
   const trades = profile?.recentTrades ?? [];
   const stats = readStats(profile?.stats ?? {}, period);
-  // Realized cash-flow PnL from the indexed fills: the same curve as the portfolio and analytics pages,
-  // so its last value agrees with the total shown beside it (the old signed-notional sketch did not).
-  const pnlCurve = buildEquityCurve(trades);
+  // The exchange result (equity on the order book plus withdrawals minus deposits) from the
+  // hourly snapshots: the same figure and the same period rule as the leaderboard, so the
+  // headline, the line and the board agree. All time is the result itself; a period is the
+  // change since the start of its window.
+  const points = history?.points;
+  const result = useMemo(() => periodResult(points ?? [], PERIOD_MS[period]), [points, period]);
+  const returnPct = returnOnDeposits(result.value, history?.latest?.deposited);
+  const tone = (v: number | null) => (v == null || v === 0 ? 'text-foreground' : v > 0 ? 'text-green' : 'text-red');
 
   return (
     <div className="page-shell space-y-6">
@@ -88,9 +87,9 @@ export default function TraderProfilePage() {
       </div>
 
       {loading ? (
-        // About the loaded profile's height (period tabs, flow chart, stats): a
+        // About the loaded profile's height (period tabs, result chart, stats): a
         // 192 px spinner let the footer show, then pushed it away.
-        <div className="flex items-start justify-center pt-16 h-[760px]">
+        <div className="flex items-start justify-center pt-16 h-[680px]">
           <div className="w-5 h-5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
         </div>
       ) : !profile ? (
@@ -112,31 +111,35 @@ export default function TraderProfilePage() {
             ))}
           </div>
 
-          <div className="bg-surface border border-border rounded-xl p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Trading Performance</h3>
-              </div>
-              <span className={cn('text-sm font-mono font-semibold', stats.totalPnl >= 0 ? 'text-green' : 'text-red')}>
-                {stats.totalPnl >= 0 ? '+' : ''}{formatNumber(stats.totalPnl)} MRSN
+          <div className="bg-surface border border-border rounded-xl p-4" data-testid="trading-performance">
+            <div className="flex items-center justify-between mb-3 gap-2">
+              <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Trading Performance</h3>
+              <span className={cn('text-sm font-mono font-semibold cursor-help', tone(result.value))} title={RESULT_TOOLTIP}>
+                {formatSigned(result.value)}{result.value != null && ' MRSN'}
               </span>
             </div>
-            <EquityCurve data={pnlCurve} height={250} />
-            <p className="text-[10px] text-dim mt-2">Realized cash-flow PnL of the indexed fills, in MRSN.</p>
+            {result.curve.length >= 2 ? (
+              <EquityCurve data={result.curve} height={250} />
+            ) : (
+              <p className="text-xs text-dim py-10 text-center">
+                {(points?.length ?? 0) > 0 || stats.totalTrades > 0 ? historyStartText(points ?? []) : 'No result on record for this wallet.'}
+              </p>
+            )}
+            <p className="text-[10px] text-dim mt-2 leading-relaxed">
+              {RESULT_TOOLTIP}
+              {history?.latest && <> Updated every {history.updateMinutes} minutes, last on {formatUtcShort(history.latest.time)} UTC.</>}
+              {result.short && result.since != null && <> Measured since {formatDay(result.since)}, when the result history starts.</>}
+            </p>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: 'Total Trades', value: formatNumber(stats.totalTrades, 0), color: 'text-foreground' },
-              { label: 'Win Rate', value: `${stats.winRate.toFixed(1)}%`, color: stats.winRate >= 50 ? 'text-green' : 'text-red' },
-              { label: 'Total Volume', value: `${formatNumber(stats.totalVolume)} MRSN`, color: 'text-foreground' },
-              { label: 'Avg Trade Size', value: `${formatNumber(stats.avgSize)} MRSN`, color: 'text-foreground' },
-              { label: 'Best Trade', value: `${stats.bestTrade > 0 ? '+' : ''}${formatNumber(stats.bestTrade)} MRSN`, color: stats.bestTrade >= 0 ? 'text-green' : 'text-red' },
-              { label: 'Worst Trade', value: `${stats.worstTrade > 0 ? '+' : ''}${formatNumber(stats.worstTrade)} MRSN`, color: stats.worstTrade >= 0 ? 'text-green' : 'text-red' },
-              { label: 'Total P&L', value: `${stats.totalPnl >= 0 ? '+' : ''}${formatNumber(stats.totalPnl)} MRSN`, color: stats.totalPnl >= 0 ? 'text-green' : 'text-red' },
-              { label: 'Best / worst trade', value: stats.profitFactor !== null ? `${stats.profitFactor.toFixed(2)}x` : 'no losing trade', color: 'text-foreground' },
+              { label: 'Result', value: result.value == null ? '-' : `${formatSigned(result.value)} MRSN`, color: tone(result.value), title: RESULT_TOOLTIP },
+              { label: 'Return on deposits', value: formatReturn(returnPct), color: tone(returnPct), title: 'The result as a percentage of everything the wallet deposited' },
+              { label: 'Volume', value: formatUsd(stats.totalVolume), color: 'text-foreground', title: 'Notional traded at USD-quoted prices' },
+              { label: 'Trades', value: formatPoints(stats.totalTrades), color: 'text-foreground', title: undefined },
             ].map((item) => (
-              <div key={item.label} className="bg-surface border border-border rounded-xl p-3">
+              <div key={item.label} className="bg-surface border border-border rounded-xl p-3" title={item.title}>
                 <p className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1">{item.label}</p>
                 <p className={cn('text-base font-semibold font-mono', item.color)}>{item.value}</p>
               </div>

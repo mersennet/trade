@@ -2,10 +2,11 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, type LeaderboardEntry, type PointsEntry, type SprintStatus } from '@/lib/api';
-import { formatNumber, formatPoints, formatUsd, shortenAddress, cn } from '@/lib/utils';
+import { formatPoints, formatUsd, shortenAddress, cn } from '@/lib/utils';
 import AddressAvatar from '@/components/AddressAvatar';
 import YouBadge, { isSameAddress } from '@/components/YouBadge';
 import { useWallet } from '@/hooks/useWallet';
+import { RESULT_TOOLTIP, formatDay, formatReturn, formatSigned } from '@/lib/pnl';
 
 const PERIODS = ['daily', 'weekly', 'monthly', 'alltime'] as const;
 const SORTS = ['pnl', 'volume', 'trade_count'] as const;
@@ -17,7 +18,7 @@ const PERIOD_LABEL: Record<string, string> = {
   alltime: 'All-time',
 };
 const SORT_LABEL: Record<string, string> = {
-  pnl: 'PnL',
+  pnl: 'Result',
   volume: 'Volume',
   trade_count: 'Trades',
 };
@@ -59,6 +60,8 @@ export default function LeaderboardPage() {
   const [period, setPeriod] = useState<string>('alltime');
   const [sort, setSort] = useState<string>('pnl');
   const [loading, setLoading] = useState(true);
+  // Set while the result history is shorter than the chosen period: the time it starts.
+  const [shortSince, setShortSince] = useState<string | null>(null);
   const [board, setBoard] = useState<'traders' | 'points'>('traders');
   const [points, setPoints] = useState<PointsEntry[]>([]);
   const [pointsLoaded, setPointsLoaded] = useState(false);
@@ -69,7 +72,7 @@ export default function LeaderboardPage() {
   useEffect(() => {
     setLoading(true);
     api.getLeaderboard(period, sort, 100)
-      .then((r) => { setTraders(r.traders); setLoadError(null); })
+      .then((r) => { setTraders(r.traders); setShortSince(r.pnlHistoryShort && r.pnlSince ? r.pnlSince : null); setLoadError(null); })
       .catch((e: Error) => setLoadError(e?.message || 'request failed'))
       .finally(() => setLoading(false));
   }, [period, sort]);
@@ -207,6 +210,13 @@ export default function LeaderboardPage() {
           value={sort}
           onChange={setSort}
         />
+        {/* The column tooltip does not exist on a phone: the definition is also a line of text. */}
+        <p className="basis-full text-[11px] text-dim leading-relaxed" data-testid="result-note">
+          Result: {RESULT_TOOLTIP.charAt(0).toLowerCase() + RESULT_TOOLTIP.slice(1)} Updated every 10 minutes.
+          {shortSince && period !== 'alltime' && (
+            <> The {PERIOD_LABEL[period]} result is measured since {formatDay(shortSince)}, when the result history starts.</>
+          )}
+        </p>
       </div>
       )}
 
@@ -235,18 +245,18 @@ export default function LeaderboardPage() {
                 <AddressAvatar address={t.address} size={26} />
                 <div className="min-w-0">
                   <div className="text-[12px] text-foreground font-mono flex items-center">{shortenAddress(t.address, 4)}{isSameAddress(t.address, address) && <YouBadge />}</div>
-                  <div className="text-[10px] text-dim font-mono">{formatNumber(t.trades, 0)} trades · {t.winRate}% win</div>
+                  <div className="text-[10px] text-dim font-mono truncate">{formatPoints(t.trades)} trades · {formatReturn(t.pnlPct)} return</div>
                 </div>
               </div>
-              <span className={cn('text-[13px] font-mono font-semibold tabular-nums', t.pnl >= 0 ? 'text-green' : 'text-red')}>
-                {t.pnl >= 0 ? '+' : ''}{formatNumber(t.pnl, 2)} <span className="text-[10px] font-normal text-dim">MRSN</span>
+              <span className={cn('text-[13px] font-mono font-semibold tabular-nums shrink-0 pl-2', t.pnl >= 0 ? 'text-green' : 'text-red')}>
+                {formatSigned(t.pnl)} <span className="text-[10px] font-normal text-dim">MRSN</span>
               </span>
             </Link>
           );
         }        ) : (
           <div className="text-center py-10 px-4">
             <p className="text-[13px] font-semibold text-foreground">Be the first to make the board</p>
-            <p className="text-xs text-dim mt-1">Place a trade to get ranked by PnL, volume, and win rate.</p>
+            <p className="text-xs text-dim mt-1">Place a trade to get ranked by result and volume.</p>
           </div>
         )}
       </div>
@@ -258,10 +268,10 @@ export default function LeaderboardPage() {
             <tr className="text-dim text-[10px] uppercase tracking-wider font-medium border-b border-border bg-surface-2/30">
               <th className="text-left px-4 py-2.5 w-16">Rank</th>
               <th className="text-left px-4 py-2.5">Trader</th>
-              <th className="text-right px-4 py-2.5" title="Realized profit and loss, settled in MRSN collateral">PnL (MRSN)</th>
+              <th className="text-right px-4 py-2.5 cursor-help" title={RESULT_TOOLTIP}>Result (MRSN)</th>
+              <th className="text-right px-4 py-2.5 cursor-help" title="The result as a percentage of everything the wallet deposited">Return on deposits</th>
               <th className="text-right px-4 py-2.5" title="Notional traded at USD-quoted prices">Volume ($)</th>
               <th className="text-right px-4 py-2.5">Trades</th>
-              <th className="text-right px-4 py-2.5">Win Rate</th>
             </tr>
           </thead>
           <tbody>
@@ -287,11 +297,11 @@ export default function LeaderboardPage() {
                     </div>
                   </td>
                   <td className={cn('px-4 py-2.5 text-right font-mono font-semibold tabular-nums', t.pnl >= 0 ? 'text-green' : 'text-red')}>
-                    {t.pnl >= 0 ? '+' : ''}{formatNumber(t.pnl, 2)} <span className="text-[10px] font-normal text-dim">MRSN</span>
+                    {formatSigned(t.pnl)} <span className="text-[10px] font-normal text-dim">MRSN</span>
                   </td>
+                  <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums', t.pnlPct > 0 ? 'text-green' : t.pnlPct < 0 ? 'text-red' : 'text-foreground/70')}>{formatReturn(t.pnlPct)}</td>
                   <td className="px-4 py-2.5 text-right text-foreground/80 font-mono tabular-nums">{formatUsd(t.volume)}</td>
-                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatNumber(t.trades, 0)}</td>
-                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{t.winRate}%</td>
+                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatPoints(t.trades)}</td>
                 </tr>
               );
             }            ) : (
@@ -303,7 +313,7 @@ export default function LeaderboardPage() {
                   </>
                 ) : (<>
                 <p className="text-[13px] font-semibold text-foreground">Be the first to make the board</p>
-                <p className="text-xs text-dim mt-1">Place a trade and you&apos;ll show up here ranked by PnL, volume, and win rate.</p>
+                <p className="text-xs text-dim mt-1">Place a trade and you&apos;ll show up here ranked by result and volume.</p>
                 </>)}
               </td></tr>
             )}
