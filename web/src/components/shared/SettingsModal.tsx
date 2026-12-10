@@ -223,10 +223,15 @@ export default function SettingsModal() {
  * One-click trading = an agent key. Enabling grants the key on-chain (one
  * confirmation), funds it with gas (a second one), then orders, closes, brackets
  * and conditional orders sign silently while positions stay on the main wallet.
+ *
+ * The one enable / revoke / top-up flow, shared by Settings and by the offer in
+ * the order confirmation (components/trade/OneClickOffer).
  */
-function OneClickSection() {
+export function useOneClickSetup() {
   const { address, provider, isConnected } = useWallet();
-  const { oneClickEnabled, setOneClick, setSessionKey } = useStore();
+  const oneClickEnabled = useStore((s) => s.oneClickEnabled);
+  const setOneClick = useStore((s) => s.setOneClick);
+  const setSessionKey = useStore((s) => s.setSessionKey);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [step, setStep] = useState<string | null>(null);
@@ -276,6 +281,11 @@ function OneClickSection() {
     catch (e) { setError((e as Error).message?.slice(0, 200) || 'failed'); }
     finally { setBusy(null); }
   };
+  return { isConnected, oneClickEnabled, status, busy, step, error, rec, enable, disable, topUp };
+}
+
+function OneClickSection() {
+  const { isConnected, oneClickEnabled, status, busy, step, error, rec, enable, disable, topUp } = useOneClickSetup();
 
   const blocksLeft = status?.expiresAtBlock ? Math.max(0, status.expiresAtBlock - status.height) : 0;
   // ~2 s blocks → "6 d 21 h" rather than "~165 h".

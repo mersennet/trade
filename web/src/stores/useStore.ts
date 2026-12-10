@@ -143,6 +143,10 @@ interface AppState {
   marginMode: 'cross' | 'isolated' | 'portfolio';
   sessionKey: string | null;
   slippage: number;
+  /** Order form: the unit the size field is typed in (remembered). */
+  sizeUnit: 'base' | 'usd';
+  /** Order form: the order type shown in the third slot of the type row (remembered). */
+  orderTypeSlot: 'stop' | 'trailing' | 'scale' | 'twap';
   showSettings: boolean;
   paperMode: boolean;
   tradeMode: 'perps' | 'spot';
@@ -185,6 +189,8 @@ interface AppState {
   setMarginMode: (m: 'cross' | 'isolated' | 'portfolio') => void;
   setSessionKey: (k: string | null) => void;
   setSlippage: (v: number) => void;
+  setSizeUnit: (u: 'base' | 'usd') => void;
+  setOrderTypeSlot: (t: 'stop' | 'trailing' | 'scale' | 'twap') => void;
   setShowSettings: (v: boolean) => void;
   setPaperMode: (v: boolean) => void;
   setTradeMode: (m: 'perps' | 'spot') => void;
@@ -254,6 +260,8 @@ export const useStore = create<AppState>()(
       marginMode: 'cross',
       sessionKey: null,
       slippage: 0.5,
+      sizeUnit: 'base',
+      orderTypeSlot: 'stop',
       showSettings: false,
       paperMode: false,
       tradeMode: 'perps',
@@ -302,6 +310,8 @@ export const useStore = create<AppState>()(
       setMarginMode: (marginMode) => set({ marginMode }),
       setSessionKey: (sessionKey) => set({ sessionKey }),
       setSlippage: (slippage) => set({ slippage }),
+      setSizeUnit: (sizeUnit) => set({ sizeUnit }),
+      setOrderTypeSlot: (orderTypeSlot) => set({ orderTypeSlot }),
       setShowSettings: (showSettings) => set({ showSettings }),
       setPaperMode: (paperMode) => set({ paperMode }),
       setTradeMode: (tradeMode) => set({ tradeMode }),
@@ -352,6 +362,8 @@ export const useStore = create<AppState>()(
         deadManEnabled: state.deadManEnabled,
         marginMode: state.marginMode,
         slippage: state.slippage,
+        sizeUnit: state.sizeUnit,
+        orderTypeSlot: state.orderTypeSlot,
         paperMode: state.paperMode,
         brackets: state.brackets,
         conditionals: state.conditionals,
