@@ -8,6 +8,7 @@ const ENDPOINTS = [
   { method: 'GET', path: '/markets', desc: 'List all markets' },
   { method: 'GET', path: '/markets/:id/orderbook', desc: 'Get order book' },
   { method: 'GET', path: '/markets/:id/ticker', desc: 'Get ticker data' },
+  { method: 'GET', path: '/markets/tickers', desc: 'Tickers of every market in one response (alias: /tickers)' },
   { method: 'GET', path: '/candles/:id?resolution=1h', desc: 'Get OHLCV candles' },
   { method: 'GET', path: '/trades/:marketId', desc: 'Get recent trades' },
   { method: 'GET', path: '/positions/:address', desc: 'Get open positions' },
@@ -104,6 +105,11 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-border">
           <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">REST Endpoints</h3>
+          <p className="text-xs text-dim mt-1.5">
+            The read endpoints, their parameters and every response field are described in{' '}
+            <a href={`${API_BASE}/openapi.json`} target="_blank" rel="noopener" data-openapi-link className="text-primary hover:underline">openapi.json</a>{' '}
+            (OpenAPI 3.1).
+          </p>
         </div>
         <div className="divide-y divide-border">
           {ENDPOINTS.map((e) => (
