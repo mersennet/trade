@@ -56,6 +56,8 @@ export const api = {
   getMarkets: () => apiFetch<{ markets: Market[] }>('/markets'),
   getOrderBook: (id: number) => apiFetch<{ orderbook: OrderBook }>(`/markets/${id}/orderbook`),
   getTicker: (id: number) => apiFetch<Ticker>(`/markets/${id}/ticker`),
+  /** Every listed market's ticker in one request, in the order of getMarkets (one call where a page asked getTicker per market). */
+  getTickers: () => apiFetch<{ tickers: MarketTicker[]; timestamp: number }>('/markets/tickers'),
   getCandles: (id: number, resolution = '1h', from?: number, to?: number) => {
     const params = new URLSearchParams({ resolution });
     if (from) params.set('from', from.toString());
@@ -284,6 +286,8 @@ export function createWsConnection() {
 export interface Market { id: number; symbol: string; base: string; quote: string; fundingRate: number | null; maxLeverage: number; marginEnforced?: boolean; tickSize?: number; lotSize?: number; /** on-chain price = human × priceScale (1 = integer prices) */ priceScale?: number; }
 export interface OrderBook { bids: [number, number][]; asks: [number, number][]; }
 export interface Ticker { marketId: number; bestBid: number; bestAsk: number; markPrice: number; volume24h: number; trades24h: number; change24h?: number; oracleMarkUsd?: number; oracleAgeSec?: number; openInterest?: number | null; longAccounts?: number | null; shortAccounts?: number | null; halted?: boolean; /** Highest / lowest price traded in the last 24 h; null when nothing traded. REST ticker only: the WebSocket ticker does not carry them. */ high24h?: number | null; low24h?: number | null; }
+/** One entry of GET /markets/tickers: the market's ticker plus its symbol ("BTC/USD"). */
+export type MarketTicker = Ticker & { symbol: string };
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; trades: number; }
 /**
  * A fill's side as `address` traded it and its role. The API's `side` is the

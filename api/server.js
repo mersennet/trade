@@ -119,6 +119,8 @@ for (const p of ['governance', 'market-listing', 'competitions', 'whales', 'otc'
 }
 
 app.use('/api/v1/markets', marketsRouter);
+// Alias of /api/v1/markets/tickers: every listed market's ticker in one response.
+app.get('/api/v1/tickers', marketsRouter.handleTickers);
 app.use('/api/v1/candles', candlesRouter);
 app.use('/api/v1/trades', tradesRouter);
 app.use('/api/v1/positions', positionsRouter);
