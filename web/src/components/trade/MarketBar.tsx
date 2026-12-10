@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useStore } from '@/stores/useStore';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { api, type Market, type Ticker, type Trade } from '@/lib/api';
@@ -7,6 +7,7 @@ import { startPoll } from '@/lib/poll';
 import { formatPrice, formatNumber, cn } from '@/lib/utils';
 import TokenLogo from '@/components/TokenLogo';
 import PriceAlertBell from '@/components/trade/PriceAlertBell';
+import MarketSelector from '@/components/trade/MarketSelector';
 
 function formatCompact(n: number): string {
   if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
@@ -132,10 +133,34 @@ export default function MarketBar() {
     };
   }, [currentTicker, range]);
 
+  // Desktop stats: all of them when there is room; in a narrower bar the ones
+  // with the lowest data-drop number are left out first, until the rest fit on
+  // the one line. Runs after every render (a value can grow) and on resize.
+  const statsRef = useRef<HTMLDivElement>(null);
+  const fitStats = useCallback(() => {
+    const el = statsRef.current;
+    if (!el) return;
+    const items = Array.from(el.querySelectorAll<HTMLElement>('[data-drop]'));
+    for (const it of items) it.style.display = '';
+    const levels = [...new Set(items.map((it) => Number(it.dataset.drop)))].sort((x, y) => x - y);
+    for (const level of levels) {
+      if (el.scrollWidth <= el.clientWidth) break;
+      for (const it of items) if (Number(it.dataset.drop) === level) it.style.display = 'none';
+    }
+  }, []);
+  useLayoutEffect(() => { fitStats(); });
+  const hasStats = !!stats;
+  useEffect(() => {
+    const el = statsRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(fitStats);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitStats, hasStats]);
+
   return (
     <div className="shrink-0">
-      {/* Row 1: Market selector tabs */}
-      {/* Mobile: compact market display with dropdown */}
+      {/* Phone: compact market display with dropdown */}
       <div className="md:hidden relative" ref={selectorRef}>
         <button
           onClick={() => setShowSelector(!showSelector)}
@@ -250,161 +275,115 @@ export default function MarketBar() {
         )}
       </div>
 
-      {/* Desktop: scrollable tab bar */}
-      <div className="hidden md:flex items-center gap-0 px-1 h-10 bg-surface border-b border-border overflow-x-auto scrollbar-none">
-        {/* The terminal trades perps on the on-chain CLOB only. Spot is a
-            preview surface (not on chain) and is no longer advertised here —
-            a "Spot" control on the live terminal read as a second product. */}
-        <div className="flex items-center gap-0.5 mr-2 ml-1 shrink-0">
-          <span className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] bg-[var(--primary-dim)] text-primary-bright">Perps</span>
-        </div>
-        <div className="w-px h-5 bg-border shrink-0 mr-1" />
-        {activeMarkets.map((m) => {
-          const t = tickers[m.id];
-          const active = market.id === m.id;
-          const ch = t?.change24h ?? 0;
-          return (
-            <button
-              key={m.id}
-              onClick={() => setMarket(m)}
-              className={cn(
-                'flex items-center gap-1.5 px-3 h-full text-xs whitespace-nowrap transition-all duration-150 shrink-0 border-b-2',
-                active
-                  ? 'border-primary bg-primary/[0.04] text-foreground'
-                  : 'border-transparent text-muted hover:text-foreground hover:bg-surface-2/50'
-              )}
-            >
-              <TokenLogo symbol={m.base} size={16} />
-              <span className={cn('font-bold', active && 'text-primary-bright')}>{m.base}</span>
-              <span className="font-mono tabular-nums text-foreground/70">
-                {t ? formatPrice(t.markPrice) : '-'}
-              </span>
-              {t && (
-                <span className={cn('text-[10px] font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
-                  {ch >= 0 ? '+' : ''}{formatNumber(ch, 1)}%
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Row 2: Market stats bar.
-          Hero = token logo + symbol + mark price + 24h change chip on the left.
-          Secondary stats (Volume / Trades / Funding / Bid / Ask) on the right
-          using label-above-value pairs so each pair reads as one unit. */}
-      {/* The stats bar is desktop-only: the mobile market selector row above
-          already shows symbol + price + change, and repeating them in a second
-          56px strip wasted a tenth of a phone screen. */}
-      {!stats && (
-        <div className="hidden md:flex items-center gap-4 md:gap-6 px-3 md:px-4 h-14 bg-surface border-b border-border" role="status" aria-label="Loading market stats">
-          <div className="skeleton w-7 h-7 rounded-full shrink-0" />
-          <div className="skeleton h-5 w-40" />
-          <div className="w-px h-7 bg-border shrink-0" />
-          <div className="skeleton h-3.5 w-20" />
-          <div className="skeleton h-3.5 w-20 hidden md:block" />
-          <div className="skeleton h-3.5 w-20 hidden md:block" />
-          <span className="sr-only">Loading market stats…</span>
-        </div>
-      )}
-      {stats && (
-        <div className="hidden md:flex items-center gap-4 md:gap-6 px-3 md:px-4 h-14 bg-surface border-b border-border overflow-x-auto scrollbar-none">
-          {/* Hero: token logo + symbol + mark price + 24h change pill */}
-          <div className="flex items-center gap-3 shrink-0">
-            <TokenLogo symbol={market.base} size={28} />
-            <div className="flex items-baseline gap-2.5">
-              <div className="flex items-baseline gap-1">
-                <span className="text-[13px] font-semibold text-foreground tracking-tight">{market.base}</span>
-                <span className="text-[10px] text-dim">/{market.quote}</span>
-              </div>
-              <span className="font-mono font-extrabold tabular-nums text-primary-bright crt-glow text-[18px] md:text-[21px] leading-none">
+      {/* Desktop: one bar. The market selector (it replaces the row of market
+          tabs), the price and its 24 h change, then the stats on the same line.
+          The stats never wrap or scroll: when the bar is too narrow the least
+          important ones are left out (see fitStats). */}
+      <div className="hidden md:flex items-center gap-3 h-[52px] pl-2 pr-4 bg-surface border-b border-border">
+        <MarketSelector market={market} markets={activeMarkets.length ? activeMarkets : [market]} tickers={tickers} onSelect={setMarket} />
+        {!stats ? (
+          <div className="flex items-center gap-5" role="status" aria-label="Loading market stats">
+            <div className="skeleton h-6 w-28" />
+            <div className="w-px h-7 bg-border shrink-0" />
+            <div className="skeleton h-3.5 w-20" />
+            <div className="skeleton h-3.5 w-20" />
+            <div className="skeleton h-3.5 w-20" />
+            <span className="sr-only">Loading market stats…</span>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="font-mono font-bold tabular-nums text-primary-bright text-[22px] leading-none" title="Mark price">
                 {formatPrice(stats.markPrice)}
               </span>
-              <span className={cn(
-                'font-mono font-semibold tabular-nums text-[11px] px-1.5 py-0.5 rounded',
-                isPositive ? 'text-green bg-green/10' : 'text-red bg-red/10'
-              )}>
+              <span
+                className={cn(
+                  'font-mono font-semibold tabular-nums text-[12px] px-1.5 py-0.5 rounded',
+                  isPositive ? 'text-green bg-green/10' : 'text-red bg-red/10'
+                )}
+                title="Change over the last 24 hours"
+              >
                 {isPositive ? '+' : ''}{formatNumber(change24h, 2)}%
               </span>
               <PriceAlertBell marketId={market.id} />
             </div>
-          </div>
 
-          <div className="w-px h-7 bg-border shrink-0" />
+            <div className="w-px h-7 bg-border shrink-0" />
 
-          {/* Secondary stats — label-above-value, one column each */}
-          {stats.oraclePrice > 0 && stats.oraclePrice !== stats.markPrice && (
-            <Stat label="Oracle" value={formatPrice(stats.oraclePrice)} valueClass="text-dim" />
-          )}
-          {/* Lower-priority stats hide at narrower desktop widths so Best
-              Bid/Ask never get clipped off the right edge (the row's
-              horizontal scroll has no scrollbar and is undiscoverable).
-              From 1024: high, low, open interest. From 1280: max leverage.
-              From 1360: long/short accounts. From 1536: trade count. */}
-          <Stat
-            label="24h High"
-            value={stats.high24h ? formatPrice(stats.high24h) : '-'}
-            valueClass={stats.high24h ? undefined : 'text-dim'}
-            title="Highest price traded on this book in the last 24 hours"
-            className="hidden lg:flex"
-          />
-          <Stat
-            label="24h Low"
-            value={stats.low24h ? formatPrice(stats.low24h) : '-'}
-            valueClass={stats.low24h ? undefined : 'text-dim'}
-            title="Lowest price traded on this book in the last 24 hours"
-            className="hidden lg:flex"
-          />
-          <Stat label="24h Volume" value={formatCompact(stats.volume24h)} />
-          <Stat label="24h Trades" value={formatNumber(stats.trades24h, 0)} className="hidden 2xl:flex" />
-
-          {tradeMode === 'perps' && (
-            <>
-              {/* No funding mechanism exists on the testnet CLOB, so there is no
-                  funding rate or countdown to show. Leverage is the inverse of
-                  the initial margin the chain enforces (10% → 10×). */}
+            {/* data-drop: the lower the number, the sooner a stat gives way. */}
+            <div ref={statsRef} className="flex-1 min-w-0 h-full flex items-center gap-x-6 overflow-hidden">
               <Stat
-                label="Max leverage"
-                value={`${market.maxLeverage}×`}
-                title={market.marginEnforced
-                  ? 'Initial margin 10% of notional, maintenance 5%'
-                  : 'From block 1,605,600 (Sun 20 Sep): 10% initial margin. Until then the chain enforces no margin. Keep positions inside this limit anyway.'}
-                className="hidden xl:flex"
+                drop={5}
+                label="24h high"
+                value={stats.high24h ? formatPrice(stats.high24h) : '-'}
+                valueClass={stats.high24h ? undefined : 'text-dim'}
+                title="Highest price traded on this book in the last 24 hours"
               />
-              <Stat label="Open Interest" value={stats.openInterest == null ? '-' : formatCompact(stats.openInterest)} className="hidden lg:flex" title="Sum of long positions at the mark, read from chain accounts every minute" />
-              {stats.longPct !== null && (
+              <Stat
+                drop={5}
+                label="24h low"
+                value={stats.low24h ? formatPrice(stats.low24h) : '-'}
+                valueClass={stats.low24h ? undefined : 'text-dim'}
+                title="Lowest price traded on this book in the last 24 hours"
+              />
+              <Stat drop={8} label="24h volume" value={formatCompact(stats.volume24h)} />
+              {tradeMode === 'perps' && (
+                <>
+                  <Stat drop={6} label="Open interest" value={stats.openInterest == null ? '-' : formatCompact(stats.openInterest)} title="Sum of long positions at the mark, read from chain accounts every minute" />
+                  {stats.longPct !== null && (
+                    <Stat
+                      drop={4}
+                      label="Long / short"
+                      value={`${stats.longPct}% / ${100 - stats.longPct}%`}
+                      valueClass={stats.longPct >= 50 ? 'text-green' : 'text-red'}
+                      title="Accounts holding a long position against accounts holding a short one"
+                    />
+                  )}
+                </>
+              )}
+              <Stat
+                drop={7}
+                label="Best bid"
+                value={stats.bestBid > 0 ? formatPrice(stats.bestBid) : '-'}
+                valueClass={stats.bestBid > 0 ? 'text-green' : 'text-dim'}
+              />
+              <Stat
+                drop={7}
+                label="Best ask"
+                value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk) : '-'}
+                valueClass={stats.bestAsk > 0 ? 'text-red' : 'text-dim'}
+              />
+              {tradeMode === 'perps' && (
+                // No funding mechanism exists on the testnet CLOB, so there is no
+                // funding rate or countdown to show. Leverage is the inverse of
+                // the initial margin the chain enforces (10% → 10×).
                 <Stat
-                  label="L/S Accounts"
-                  value={`${stats.longPct}% / ${100 - stats.longPct}%`}
-                  valueClass={stats.longPct >= 50 ? 'text-green' : 'text-red'}
-                  className="hidden min-[1360px]:flex"
+                  drop={3}
+                  label="Max leverage"
+                  value={`${market.maxLeverage}×`}
+                  title={market.marginEnforced
+                    ? 'Initial margin 10% of notional, maintenance 5%'
+                    : 'From block 1,605,600 (Sun 20 Sep): 10% initial margin. Until then the chain enforces no margin. Keep positions inside this limit anyway.'}
                 />
               )}
-            </>
-          )}
-
-          <Stat
-            label="Best Bid"
-            value={stats.bestBid > 0 ? formatPrice(stats.bestBid) : '-'}
-            valueClass={stats.bestBid > 0 ? 'text-green' : 'text-dim'}
-          />
-          <Stat
-            label="Best Ask"
-            value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk) : '-'}
-            valueClass={stats.bestAsk > 0 ? 'text-red' : 'text-dim'}
-          />
-        </div>
-      )}
+              <Stat drop={2} label="24h trades" value={formatNumber(stats.trades24h, 0)} />
+              {stats.oraclePrice > 0 && stats.oraclePrice !== stats.markPrice && (
+                <Stat drop={1} label="Oracle" value={formatPrice(stats.oraclePrice)} valueClass="text-dim" />
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-function Stat({ label, value, valueClass, className, title }: { label: string; value: React.ReactNode; valueClass?: string; className?: string; title?: string }) {
+function Stat({ label, value, valueClass, className, title, drop }: { label: string; value: React.ReactNode; valueClass?: string; className?: string; title?: string; drop: number }) {
   return (
-    <div className={cn('flex flex-col justify-center gap-0.5 shrink-0 min-w-0', className)} title={title}>
+    <div className={cn('flex flex-col justify-center gap-1 shrink-0 min-w-0', className)} title={title} data-drop={drop}>
       {/* 12 px, normal case: the calm look's floor (was 9.5 px spaced capitals) */}
       <span className="text-[0.75rem] text-dim leading-none whitespace-nowrap">{label}</span>
-      <span className={cn('font-mono font-medium tabular-nums text-[12px] text-foreground leading-none whitespace-nowrap', valueClass)}>
+      <span className={cn('font-mono font-medium tabular-nums text-[13px] text-foreground leading-none whitespace-nowrap', valueClass)}>
         {value}
       </span>
     </div>

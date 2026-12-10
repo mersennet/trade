@@ -24,7 +24,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   return (
     <div className={cn('flex min-h-[100dvh]', terminal && 'md:h-[100dvh]')}>
       <Sidebar />
-      <div className={cn('flex-1 min-w-0 flex flex-col md:ml-[52px] xl:ml-[180px]', terminal && 'md:min-h-0')}>
+      {/* The trade screen keeps the menu as a 52 px rail at every width (it opens
+          over the page, see Sidebar); the other pages make room for the labelled menu. */}
+      <div className={cn('flex-1 min-w-0 flex flex-col md:ml-[52px]', terminal ? 'md:min-h-0' : 'xl:ml-[180px]')}>
         {/* One header, one optional dismissible strip. The old beta banner is
             now a compact TESTNET pill inside the header. */}
         <Header />

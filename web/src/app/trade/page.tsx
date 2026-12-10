@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import MarketBar from '@/components/trade/MarketBar';
 import MarketLoader from '@/components/trade/MarketLoader';
 import Chart from '@/components/trade/Chart';
@@ -10,6 +10,7 @@ import PositionsTable from '@/components/trade/PositionsTable';
 import AccountPanel from '@/components/trade/AccountPanel';
 import PrivacyPanel from '@/components/trade/PrivacyPanel';
 import GettingStarted from '@/components/trade/GettingStarted';
+import Disclosure from '@/components/trade/Disclosure';
 import ReferralConfirm from '@/components/shared/ReferralConfirm';
 import OnboardingTour from '@/components/trade/OnboardingTour';
 import { useBrackets } from '@/hooks/useBrackets';
@@ -21,6 +22,9 @@ import { useStore, readLastMarket, defaultMarket } from '@/stores/useStore';
 import { api } from '@/lib/api';
 
 type MobileTab = 'chart' | 'book' | 'trade' | 'positions';
+
+// False on the server and while hydrating, true after: gates what is read from browser storage.
+const subscribeNever = () => () => {};
 
 const MOBILE_TABS: { key: MobileTab; label: string; icon: React.ReactNode }[] = [
   {
@@ -177,6 +181,13 @@ export default function TradePage() {
     }
   }, []);
   const { market, tickers } = useStore();
+  // Desktop: the positions panel folded down to its tab bar (remembered). The
+  // stored choice applies after hydration, before the first paint.
+  const storedFolded = useStore((s) => s.bottomPanelFolded);
+  const setBottomPanelFolded = useStore((s) => s.setBottomPanelFolded);
+  const hydrated = useSyncExternalStore(subscribeNever, () => true, () => false);
+  const folded = hydrated && storedFolded;
+  const privacyForkActive = useStore((s) => s.privacyForkActive);
   // Phone: the terminal ends exactly at the bottom navigation, whatever strips
   // sit above it (the announcement bar is not part of the fixed 2.75rem the
   // class below assumes). Without this the last ~30 px of the order sheet,
@@ -281,25 +292,35 @@ export default function TradePage() {
       {sheetTab && !sheetOpen && <OrderBar onOpen={openSheet} focusSide={sheetReturnFocus} />}
       {sheetTab && sheetOpen && <OrderSheet onClose={closeSheet} onHeight={setSheetHeight} keepTop={sheetKeepTop} />}
 
-      {/* Desktop layout - seamless grid with 1px shared borders, no rounded corners on inner panels */}
-      <div className="hidden md:grid flex-1 min-h-0 border-t border-border gap-px bg-border" style={{ gridTemplateColumns: 'minmax(0, 1fr) 240px 280px' }}>
-        <div className="flex flex-col gap-px min-h-0 min-w-0">
-          <div className="flex-1 min-h-[200px] bg-surface">
+      {/* Desktop layout: 1 px shared borders, no rounded corners on inner panels.
+          Left: the chart and the order book (from 1700 px also the recent trades)
+          over the positions panel, which spans them and folds down to its tab
+          bar. Right: the order column, the full height of both rows.
+          The terminal runs 24 px under the fixed status line (md:-mb-6 above),
+          which is what the order form's sticky submit bar is set for: the left
+          region stops at the status line (mb-6) and the order column ends its
+          content there (pb-6). */}
+      <div className="hidden md:flex flex-1 min-h-0 border-t border-border gap-px bg-border">
+        <div className="trade-grid flex-1 min-w-0 min-h-0 mb-6" data-folded={folded ? '' : undefined}>
+          {/* The plot asks for 300 px at least; in a short window it takes the room there is. */}
+          <div className="[grid-area:chart] min-w-0 min-h-0 bg-surface overflow-hidden [&_.min-h-\[300px\]]:min-h-0">
             <Chart />
           </div>
-          <div className="h-[200px] lg:h-[240px] bg-surface shrink-0" data-tour="positions">
-            <PositionsTable />
+          <div className="[grid-area:book] min-w-0 min-h-0 bg-surface overflow-hidden">
+            <OrderBook splitWide />
+          </div>
+          <div className="[grid-area:panel] min-w-0 min-h-0 bg-surface overflow-hidden" data-tour="positions">
+            <PositionsTable folded={folded} onFoldChange={setBottomPanelFolded} />
           </div>
         </div>
-        <div className="min-h-0 min-w-0 bg-surface overflow-hidden">
-          <OrderBook />
-        </div>
-        <div className="min-h-0 min-w-0 overflow-y-auto bg-surface flex flex-col gap-px">
+        <div className="w-[280px] lg:w-[320px] shrink-0 min-h-0 overflow-y-auto bg-surface flex flex-col pb-6" data-order-column>
           <ReferralConfirm />
           <GettingStarted />
           <TradeForm />
-          <AccountPanel />
-          <PrivacyPanel />
+          <AccountPanel compact />
+          <Disclosure title={privacyForkActive ? 'Privacy' : 'Privacy (pre-fork)'} className="border-t border-border">
+            <PrivacyPanel />
+          </Disclosure>
         </div>
       </div>
     </div>

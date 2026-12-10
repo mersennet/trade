@@ -517,3 +517,39 @@ body::after { display: none; }
 .card { border-radius: 8px; }
 /* a text field in a row gives way before the row outgrows a phone screen */
 input, select, textarea { min-width: 0; }
+
+/* Trade screen, desktop: the chart and the order book over the positions
+   panel, which spans both and takes about a third of the height. Folded, the
+   panel is its tab bar and the chart and book take the rest. From 1700 px the
+   book cell is wider: the book (264 px), a hairline and the recent trades
+   (240 px). The order column sits outside this grid (see app/trade/page.tsx). */
+.trade-grid {
+  display: grid;
+  gap: 1px;
+  /* 768 to 1023 px: the book keeps its old 240 px so the chart is not squeezed further */
+  grid-template-columns: minmax(0, 1fr) 240px;
+  grid-template-rows: minmax(0, 1fr) clamp(190px, 32%, 360px);
+  grid-template-areas: "chart book" "panel panel";
+  transition: grid-template-rows 160ms ease;
+}
+/* 37 px: the panel's tab bar (its buttons and the hairline under them) */
+.trade-grid[data-folded] { grid-template-rows: minmax(0, 1fr) 37px; }
+@media (min-width: 1024px) {
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 264px; }
+}
+@media (min-width: 1700px) {
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 505px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trade-grid { transition: none; }
+}
+/* The book's two sides in that grid show whole rows only: each side's height
+   limit (half the ladder less half the mid-price row, set in OrderBook.tsx) is
+   rounded down to a number of rows (4 px + one 13 px line + 4 px), so the row
+   farthest from the spread is not cut through. Where round() is not supported
+   the limit stays as it was. */
+.trade-grid [class*="max-h-[calc(50%-20px)]"] {
+  font-size: 13px;
+  line-height: 1.45;
+  max-height: round(down, calc(50% - 20px), calc(1lh + 8px));
+}
