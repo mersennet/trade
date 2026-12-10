@@ -57,19 +57,40 @@ const ITEMS = [
   },
 ];
 
-// Destinations reachable only through the "More" sheet on mobile. Scoped to
-// live features (matching the desktop sidebar) so mobile users aren't shown
-// a wall of empty roadmap screens.
-const MORE_LINKS = [
-  { href: '/staking', label: 'Staking', tKey: 'nav.staking' },
-  { href: '/leaderboard', label: 'Leaderboard', tKey: 'nav.leaderboard' },
-  { href: '/points', label: 'Points', tKey: 'nav.points' },
-  { href: '/referrals', label: 'Referrals', tKey: 'nav.referrals' },
-  { href: '/api', label: 'API', tKey: 'nav.api' },
-  { href: '/feedback', label: 'Feedback' },
+// Destinations reachable only through the "More" sheet on mobile, under the
+// same three headings as the desktop sidebar (Trade, Earn, More) and in the
+// same order, minus the four that sit in the bar itself. Scoped to live
+// features so mobile users aren't shown a wall of empty roadmap screens.
+const MORE_GROUPS: { id: string; label: string; links: { href: string; label: string; tKey?: string }[] }[] = [
+  {
+    id: 'trade',
+    label: 'Trade',
+    links: [
+      { href: '/account', label: 'Account', tKey: 'nav.account' },
+    ],
+  },
+  {
+    id: 'earn',
+    label: 'Earn',
+    links: [
+      { href: '/staking', label: 'Staking', tKey: 'nav.staking' },
+      { href: '/points', label: 'Points', tKey: 'nav.points' },
+      { href: '/referrals', label: 'Referrals', tKey: 'nav.referrals' },
+      { href: '/leaderboard', label: 'Leaderboard', tKey: 'nav.leaderboard' },
+    ],
+  },
+  {
+    id: 'more',
+    label: 'More',
+    links: [
+      { href: '/stats', label: 'Stats', tKey: 'nav.stats' },
+      { href: '/feedback', label: 'Feedback' },
+      { href: '/api', label: 'API', tKey: 'nav.api' },
+    ],
+  },
 ];
 
-const MORE_PAGES = MORE_LINKS.map((l) => l.href);
+const MORE_PAGES = MORE_GROUPS.flatMap((g) => g.links.map((l) => l.href));
 
 export default function BottomBar() {
   const pathname = usePathname();
@@ -101,7 +122,7 @@ export default function BottomBar() {
             className="w-full bg-surface border-t border-border rounded-t-2xl pb-[calc(env(safe-area-inset-bottom)+0.5rem)] max-h-[70vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-border sticky top-0 bg-surface">
-              <span className="text-sm font-semibold text-foreground">More</span>
+              <span className="text-sm font-semibold text-foreground">Menu</span>
               <button
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close menu"
@@ -112,23 +133,31 @@ export default function BottomBar() {
                 </svg>
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-1 p-2">
-              {MORE_LINKS.map((l) => {
-                const active = pathname === l.href;
-                return (
-                  <Link
-                    key={l.href}
-                    href={l.href}
-                    onClick={() => setMoreOpen(false)}
-                    className={cn(
-                      'px-3 py-2.5 rounded-lg text-sm transition-colors',
-                      active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
-                    )}
-                  >
-                    {l.tKey ? t(l.tKey, l.label) : l.label}
-                  </Link>
-                );
-              })}
+            <div className="p-2 space-y-1">
+              {MORE_GROUPS.map((g) => (
+                <div key={g.id} role="group" aria-labelledby={`more-group-${g.id}`}>
+                  <p id={`more-group-${g.id}`} className="px-3 pt-2 pb-1 text-[0.75rem] font-medium text-dim">{g.label}</p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {g.links.map((l) => {
+                      const active = pathname === l.href;
+                      return (
+                        <Link
+                          key={l.href}
+                          href={l.href}
+                          onClick={() => setMoreOpen(false)}
+                          aria-current={active ? 'page' : undefined}
+                          className={cn(
+                            'px-3 py-2.5 rounded-lg text-sm transition-colors',
+                            active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
+                          )}
+                        >
+                          {l.tKey ? t(l.tKey, l.label) : l.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
