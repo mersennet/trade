@@ -34,6 +34,11 @@ const STATUS_TONE: Record<string, string> = {
 // the same two fixed decimals as the staking table above so the two agree.
 function fmtMrsn(wei: string) { return fmtMrsnWei(wei, 0); }
 function fmtDelegated(wei: string) { return fmtMrsnWei(wei, 2, true); }
+// A phone lists this many validators (the largest by voting stake) until
+// "Show all" is pressed; the wallet's own nodes are listed regardless.
+const PHONE_ROWS = 10;
+// How a validator is named to a screen reader: "0x728b…5755".
+const nameOf = (identity: string) => `${identity.slice(0, 6)}…${identity.slice(-4)}`;
 
 function Stat({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint?: string; tone?: string }) {
   return (
@@ -64,6 +69,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
   const [busy, setBusy] = useState<string | null>(null);
   const [topUp, setTopUp] = useState<Record<string, string>>({});
   const [balance, setBalance] = useState<number | null>(null);
+  const [showAllRows, setShowAllRows] = useState(false);
   const [latestSha, setLatestSha] = useState<string | null>(null);
   // Live height of the operator's own nodes, probed through the API once a
   // minute and compared with the head read at the same moment. The stored
@@ -209,12 +215,13 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                           onChange={(e) => setTopUp({ ...topUp, [v.identity]: e.target.value })}
                           placeholder="Amount in MRSN"
                           inputMode="decimal"
-                          aria-label="Self-stake to add, in MRSN"
+                          aria-label={`Self-stake to add to ${nameOf(v.identity)}, in MRSN`}
                           className={cn('w-full bg-surface-2 border rounded-lg pl-3 pr-14 py-2 text-[12px] font-mono text-foreground focus:outline-none focus:border-primary', overBalance ? 'border-down/60 text-down' : 'border-border')}
                         />
                         <button
                           type="button"
                           title="Whole wallet balance minus a little gas"
+                          aria-label={`Max: fill in the most you can add to ${nameOf(v.identity)}`}
                           onClick={() => {
                             const m = maxSpendable(balance);
                             if (!m || m === '0') { toast('No MRSN in this wallet to bond. Claim from the faucet first', 'error'); return; }
@@ -225,6 +232,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                       </div>
                       <button
                         disabled={!!busy}
+                        aria-label={`Add stake to ${nameOf(v.identity)}`}
                         onClick={() => {
                           if (!(amt > 0)) { toast('Enter the amount of MRSN to add', 'error'); return; }
                           // The bond is taken from the wallet balance after gas: refuse
@@ -249,7 +257,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                 <p className="text-[12px] text-dim leading-relaxed">
                   Any wallet (this one included) delegates from the staking table {ownNodesSlot ? 'below' : 'above'}: in the row marked <span className="text-primary">your node</span>, enter an amount and press <span className="text-foreground">Delegate</span>. Delegators earn your block rewards minus the {v.commissionBps / 100}% commission; delegated stake counts toward your rank.
                 </p>
-                <button onClick={() => scrollToDelegateRow(v.identity)} className="mt-2 text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline">Go to the row {ownNodesSlot ? '↓' : '↑'}</button>
+                <button onClick={() => scrollToDelegateRow(v.identity)} aria-label={`Go to the row of ${nameOf(v.identity)} in the staking table`} className="mt-2 text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline">Go to the row {ownNodesSlot ? '↓' : '↑'}</button>
               </div>
             </div>
 
@@ -270,7 +278,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
             <div className="px-4 py-2 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">
               <span>Another node? Install it with <code className="font-mono text-foreground">--operator {address?.toLowerCase()}</code>; it appears here within ~10 minutes of being online.</span>
               {!v.genesis && !v.exiting && (
-                <button disabled={!!busy} onClick={() => { if (confirm('Leave the validator set at the next epoch? Your self-stake unbonds afterwards.')) act('exit', () => unregisterValidator(provider, v.identity), 'Exit scheduled for the next epoch'); }} className="text-[10px] font-semibold uppercase tracking-wider text-down hover:underline">Unregister</button>
+                <button disabled={!!busy} onClick={() => { if (confirm('Leave the validator set at the next epoch? Your self-stake unbonds afterwards.')) act('exit', () => unregisterValidator(provider, v.identity), 'Exit scheduled for the next epoch'); }} aria-label={`Unregister ${nameOf(v.identity)}`} className="text-[10px] font-semibold uppercase tracking-wider text-down hover:underline">Unregister</button>
               )}
             </div>
           </div>
@@ -396,15 +404,15 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
                 <label className="text-[10px] text-dim uppercase tracking-wider md:col-span-2">Node
-                  <select value={selected} onChange={(e) => setSelected(e.target.value)} className="mt-1 w-full bg-surface-2 border border-border rounded-lg px-2 py-2 text-[12px] font-mono text-foreground">
+                  <select value={selected} onChange={(e) => setSelected(e.target.value)} aria-label="Node to register" className="mt-1 w-full bg-surface-2 border border-border rounded-lg px-2 py-2 text-[12px] font-mono text-foreground">
                     {candidates.map((n) => <option key={n.identity} value={n.identity}>{n.host} · identity {shortenAddress(n.identity)} · {n.version}</option>)}
                   </select>
                   <span className="block mt-1 text-[10px] normal-case tracking-normal text-dim">The identity is your node&apos;s signing key, not your wallet; your wallet {address ? shortenAddress(address) : ''} is recorded as the operator and receives the rewards.</span>
                 </label>
                 <label className="text-[10px] text-dim uppercase tracking-wider">Self-stake (MRSN)
                   <span className="relative block mt-1">
-                    <input value={stake} onChange={(e) => setStake(e.target.value)} inputMode="decimal" className="w-full bg-surface-2 border border-border rounded-lg pl-2 pr-12 py-2 text-[12px] font-mono text-foreground" />
-                    <button type="button" title="Whole wallet balance minus a little gas" onClick={() => { const m = maxSpendable(balance); if (m && m !== '0') setStake(m); }} className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/10 normal-case">Max</button>
+                    <input value={stake} onChange={(e) => setStake(e.target.value)} inputMode="decimal" aria-label="Self-stake to bond, in MRSN" className="w-full bg-surface-2 border border-border rounded-lg pl-2 pr-12 py-2 text-[12px] font-mono text-foreground" />
+                    <button type="button" title="Whole wallet balance minus a little gas" aria-label="Max: fill in the most you can bond" onClick={() => { const m = maxSpendable(balance); if (m && m !== '0') setStake(m); }} className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/10 normal-case">Max</button>
                   </span>
                   {balance !== null && (
                     <span className={cn('block mt-1 text-[10px] normal-case tracking-normal', balance < minStake + 0.001 ? 'text-down' : 'text-dim')}>
@@ -416,7 +424,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                   )}
                 </label>
                 <label className="text-[10px] text-dim uppercase tracking-wider" title="Basis points: 100 bps = 1% of your delegators' rewards">Commission <span className="normal-case tracking-normal">(bps · {commission && Number.isFinite(Number(commission)) ? `${(Number(commission) / 100).toFixed(2)}%` : '-'})</span>
-                  <input value={commission} onChange={(e) => setCommission(e.target.value)} inputMode="numeric" className="mt-1 w-full bg-surface-2 border border-border rounded-lg px-2 py-2 text-[12px] font-mono text-foreground" />
+                  <input value={commission} onChange={(e) => setCommission(e.target.value)} inputMode="numeric" aria-label="Commission, in basis points" className="mt-1 w-full bg-surface-2 border border-border rounded-lg px-2 py-2 text-[12px] font-mono text-foreground" />
                 </label>
                 <button
                   disabled={!!busy || activationPending}
@@ -475,7 +483,7 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                 const inSet = !!view?.activeSet.some((a) => a.toLowerCase() === v.identity.toLowerCase());
                 const b = builds.byId[v.identity.toLowerCase()];
                 return (
-                  <tr key={v.identity} className={cn('border-b border-border last:border-0', own && 'bg-primary/5', !inSet && 'opacity-50')}>
+                  <tr key={v.identity} className={cn('border-b border-border last:border-0', own && 'bg-primary/5', !inSet && 'opacity-50', !showAllRows && i >= PHONE_ROWS && !own && 'max-md:hidden')}>
                     <td className="py-1.5 pr-3 font-mono text-dim" title={inSet ? 'In the active set: proposes and votes this epoch' : 'Not in the active set this epoch'}>{i < (view?.params.maxValidators ?? 12) ? `#${i + 1}` : '-'}</td>
                     <td className="py-1.5 pr-3 font-mono text-foreground">
                       {shortenAddress(v.identity)}
@@ -514,6 +522,15 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
             )}
           </table>
         </div>
+        {sorted.some((v, i) => i >= PHONE_ROWS && !(address && v.operator.toLowerCase() === address.toLowerCase())) && (
+          <button
+            type="button"
+            onClick={() => setShowAllRows((v) => !v)}
+            aria-expanded={showAllRows}
+            data-testid="validator-set-show-all"
+            className="md:hidden w-full px-3 py-3 border border-border rounded-lg text-[13px] font-medium text-primary active:bg-surface-2"
+          >{showAllRows ? `Show the top ${PHONE_ROWS}` : `Show all ${sorted.length}`}</button>
+        )}
 
       </div>
     </div>

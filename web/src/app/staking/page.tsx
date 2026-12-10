@@ -35,6 +35,11 @@ interface ValidatorRow {
 
 // Validators listed on 30 Sep; more registered ones add a row or two of shift.
 const PLACEHOLDER_ROWS = 11;
+// A phone lists this many validators (the largest by stake) until "Show all"
+// is pressed; the wallet's own node and its delegations are listed regardless.
+const PHONE_ROWS = 10;
+// How a validator is named to a screen reader: "0x728b…5755".
+const nameOf = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 
 function StatTile({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
   return (
@@ -59,6 +64,7 @@ export default function StakingPage() {
   // wallet popup (a 50,000 MRSN delegation from a 5,500 MRSN wallet reached
   // the signer on 17 Sep and would only have failed on-chain).
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [showAllRows, setShowAllRows] = useState(false);
   // Where the operator's "Your node" card renders (portal from the validator
   // set panel), so an operator sees self-stake and its actions first.
   const [ownSlot, setOwnSlot] = useState<HTMLDivElement | null>(null);
@@ -156,6 +162,11 @@ export default function StakingPage() {
     const sb = BigInt(b.selfStake) + BigInt(b.delegatedTotal);
     return sa === sb ? a.address.localeCompare(b.address) : sb > sa ? 1 : -1;
   });
+  // Rows a phone leaves out until "Show all": past the first ten, not the
+  // wallet's node, nothing delegated and nothing to claim.
+  const phoneExtra = new Set(sortedRows
+    .filter((r, i) => i >= PHONE_ROWS && !myIdentities.has(r.address.toLowerCase()) && BigInt(r.myDelegation) === 0n && BigInt(r.myPending) === 0n)
+    .map((r) => r.address));
   const totalMine = rows.reduce((s, r) => s + BigInt(r.myDelegation), 0n);
   const totalPending = rows.reduce((s, r) => s + BigInt(r.myPending), 0n);
   const totalNetwork = rows.reduce((s, r) => s + BigInt(r.selfStake) + BigInt(r.delegatedTotal), 0n);
@@ -208,7 +219,8 @@ export default function StakingPage() {
           Delegate actions were clipped off the right edge with no way to reach them.
           Keep the row within the 1,050px content box of a 1152–1280px window, or
           Claim is cut off at the edge there with no sign that the table scrolls. */}
-      <div className="bg-surface border border-border rounded-xl overflow-x-auto">
+      <div className="bg-surface border border-border rounded-xl overflow-hidden">
+      <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="text-[10px] text-dim uppercase tracking-wider border-b border-border">
@@ -243,8 +255,9 @@ export default function StakingPage() {
               const amt = amounts[r.address] ?? '';
               const own = myIdentities.has(r.address.toLowerCase());
               const info = setEntries[r.address.toLowerCase()];
+              const who = nameOf(r.address);
               return (
-                <tr key={r.address} id={`delegate-${r.address.toLowerCase()}`} className={cn('border-b border-border/50 last:border-0', own && 'bg-primary/5')}>
+                <tr key={r.address} id={`delegate-${r.address.toLowerCase()}`} className={cn('border-b border-border/50 last:border-0', own && 'bg-primary/5', !showAllRows && phoneExtra.has(r.address) && 'max-md:hidden')}>
                   <td className="px-3 py-3 font-mono text-foreground">
                     {shortenAddress(r.address)}
                     {(own || info?.genesis || (info && info.status !== 'active') || info?.benched) && (
@@ -274,10 +287,14 @@ export default function StakingPage() {
                       <div className="flex rounded-lg border border-border overflow-hidden">
                         <button
                           onClick={() => setMode((s) => ({ ...s, [r.address]: 'delegate' }))}
+                          aria-pressed={m === 'delegate'}
+                          aria-label={`Stake with ${who}`}
                           className={cn('px-2 py-1 text-[10px] font-semibold', m === 'delegate' ? 'bg-green/15 text-green' : 'text-dim hover:text-foreground')}
                         >Stake</button>
                         <button
                           onClick={() => setMode((s) => ({ ...s, [r.address]: 'undelegate' }))}
+                          aria-pressed={m === 'undelegate'}
+                          aria-label={`Unstake from ${who}`}
                           className={cn('px-2 py-1 text-[10px] font-semibold', m === 'undelegate' ? 'bg-red/15 text-red' : 'text-dim hover:text-foreground')}
                         >Unstake</button>
                       </div>
@@ -288,12 +305,13 @@ export default function StakingPage() {
                           onChange={(e) => setAmounts((s) => ({ ...s, [r.address]: e.target.value }))}
                           placeholder="MRSN"
                           inputMode="decimal"
-                          aria-label={`Amount in MRSN to ${m} with ${shortenAddress(r.address)}`}
+                          aria-label={m === 'delegate' ? `Amount to delegate to ${who}` : `Amount to undelegate from ${who}`}
                           className="w-24 bg-surface-2 border border-border rounded-lg pl-2 pr-9 py-1 text-xs font-mono text-right focus:outline-none focus:border-primary"
                         />
                         <button
                           type="button"
                           title={m === 'delegate' ? 'Whole wallet balance minus a little gas' : 'Everything you have delegated here'}
+                          aria-label={m === 'delegate' ? `Max: fill in the most you can delegate to ${who}` : `Max: fill in all you have delegated to ${who}`}
                           onClick={() => {
                             const v = m === 'delegate' ? maxSpendable(walletBalance) : weiToMrsn(r.myDelegation, 6);
                             if (!v || v === '0') { toast(m === 'delegate' ? 'No MRSN in this wallet to delegate. Claim from the faucet first' : 'Nothing delegated to this validator', 'error'); return; }
@@ -328,6 +346,7 @@ export default function StakingPage() {
                           );
                         }}
                         disabled={busy !== null}
+                        aria-label={m === 'delegate' ? `Delegate to ${who}` : `Undelegate from ${who}`}
                         className={cn(
                           'px-3 py-1 rounded-lg text-[11px] font-semibold transition-all disabled:opacity-40',
                           m === 'delegate' ? 'premium-gradient text-black hover:brightness-110' : 'bg-red/15 text-red hover:bg-red/25',
@@ -339,6 +358,7 @@ export default function StakingPage() {
                         onClick={() => act(`claim-${r.address}`, () => claimRewards(provider, r.address), 'Rewards claimed')}
                         disabled={busy !== null || BigInt(r.myPending) === 0n}
                         aria-hidden={BigInt(r.myPending) === 0n}
+                        aria-label={`Claim rewards from ${who}`}
                         tabIndex={BigInt(r.myPending) === 0n ? -1 : 0}
                         className={cn(
                           'w-[54px] px-2.5 py-1 bg-green/15 text-green rounded-lg text-[11px] font-semibold hover:bg-green/25 transition-all disabled:opacity-40',
@@ -377,6 +397,16 @@ export default function StakingPage() {
             </tfoot>
           )}
         </table>
+      </div>
+        {!loading && phoneExtra.size > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowAllRows((v) => !v)}
+            aria-expanded={showAllRows}
+            data-testid="staking-show-all"
+            className="md:hidden w-full px-3 py-3 border-t border-border text-[13px] font-medium text-primary active:bg-surface-2"
+          >{showAllRows ? `Show the top ${PHONE_ROWS}` : `Show all ${sortedRows.length}`}</button>
+        )}
       </div>
 
       <p className="text-[11px] text-dim mt-4">
