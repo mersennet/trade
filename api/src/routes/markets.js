@@ -178,7 +178,7 @@ async function buildTicker(marketId) {
   // 24h change: prefer the real public-exchange feed (BTC/ETH/SOL/ARB).
   // For MRSN (no external feed) derive it from our own candles using a
   // 24h-ago reference in matching chain units. Never mix the USD mark
-  // with chain-unit candles — that produced nonsense values like +125%.
+  // with chain-unit candles: that produced nonsense values like +125%.
   let change24h = getCachedChange24hPct(marketId);
   if (!Number.isFinite(change24h)) {
     change24h = refClose > 0 && lastClose > 0

@@ -93,7 +93,7 @@ test('the units are stated: prices in USD, sizes in the base asset, balances in 
 });
 
 test('no em dash or en dash in any text', () => {
-  assert.doesNotMatch(text, /[–—]/);
+  assert.doesNotMatch(text, /[\u2013\u2014]/);
 });
 
 test('every described path is a GET route of the API, as server.js mounts it', () => {
