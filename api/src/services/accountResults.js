@@ -138,6 +138,35 @@ function thinHistory(points, now = Date.now()) {
   return out;
 }
 
+/** Ranges of the result charts (the buttons on the portfolio and trader pages). */
+const RANGE_MS = { '24h': DAY_MS, '7d': 7 * DAY_MS, '30d': 30 * DAY_MS, all: null };
+
+/**
+ * The window a history request asks for, from its query string.
+ *   range  24h, 7d, 30d or all
+ *   since  a time: ISO, or Unix milliseconds or seconds
+ * Neither: the whole history (the endpoint's behaviour before the ranges).
+ * `since` wins over `range`. Returns { since: ms or null } or { error }.
+ */
+function historyWindow(query, now = Date.now()) {
+  const { range, since } = query || {};
+  if (since != null && since !== '') {
+    const text = String(since);
+    const unix = /^\d+(\.\d+)?$/.test(text);
+    // Date.parse alone reads almost anything as a date ("1,2"): ISO only.
+    let at = unix ? Number(text) : /^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(text) ? Date.parse(text) : NaN;
+    if (unix && at < 1e12) at *= 1000; // seconds
+    if (!Number.isFinite(at) || at < 0) return { error: 'since must be a time: ISO 8601, or Unix milliseconds or seconds' };
+    return { since: Math.min(at, now) };
+  }
+  if (range != null && range !== '') {
+    const key = String(range).toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(RANGE_MS, key)) return { error: `range must be one of ${Object.keys(RANGE_MS).join(', ')}` };
+    return { since: RANGE_MS[key] == null ? null : now - RANGE_MS[key] };
+  }
+  return { since: null };
+}
+
 // ---------------------------------------------------------------------------
 // Database and chain
 // ---------------------------------------------------------------------------
@@ -313,16 +342,32 @@ function start() {
 // Reads for the routes (work on the standby's replica too)
 // ---------------------------------------------------------------------------
 
-/** Hourly result snapshots of one wallet for the charts: { address, points, latest }. */
-async function history(address, db = pool) {
+/**
+ * Hourly result snapshots of one wallet for the charts: { address, points, latest }.
+ * With `since` (ms): the points from the snapshot taken at or just before it
+ * (the baseline the change over the range is measured from, the same rule as
+ * periodPnl) to the newest; when no snapshot is that old, all of them.
+ * `latest` is the newest snapshot either way.
+ */
+async function history(address, db = pool, { since = null } = {}) {
   const addr = String(address).toLowerCase();
   let rows = [];
   try {
     ({ rows } = await db.query(
-      `SELECT taken_at, result::float8 AS result, equity::float8 AS equity,
+      since == null
+        ? `SELECT taken_at, result::float8 AS result, equity::float8 AS equity,
               deposited::float8 AS deposited, withdrawn::float8 AS withdrawn
-         FROM ${TABLE} WHERE address = $1 ORDER BY hour`,
-      [addr],
+         FROM ${TABLE} WHERE address = $1 ORDER BY hour`
+        // A row's taken_at lies inside its hour: "hour <= $2" narrows the index range, "taken_at <= $2" decides.
+        : `SELECT taken_at, result::float8 AS result, equity::float8 AS equity,
+              deposited::float8 AS deposited, withdrawn::float8 AS withdrawn
+         FROM ${TABLE}
+        WHERE address = $1
+          AND hour >= COALESCE((SELECT hour FROM ${TABLE}
+                                 WHERE address = $1 AND hour <= $2 AND taken_at <= $2
+                                 ORDER BY hour DESC LIMIT 1), '-infinity'::timestamptz)
+        ORDER BY hour`,
+      since == null ? [addr] : [addr, iso(since)],
     ));
   } catch (e) {
     if (!isMissingTable(e)) throw e;
@@ -337,6 +382,7 @@ async function history(address, db = pool) {
       ? { time: iso(last.taken_at), result: last.result, equity: last.equity, deposited: last.deposited, withdrawn: last.withdrawn }
       : null,
     updateMinutes: RUN_MS / 60_000,
+    ...(since == null ? {} : { since: iso(since) }),
   };
 }
 
@@ -358,8 +404,8 @@ async function oldestSnapshotAt(db = pool) {
 }
 
 module.exports = {
-  start, run, history, oldestSnapshotAt,
+  start, run, history, oldestSnapshotAt, historyWindow,
   periodPnl, pnlSince, returnOnDeposits, leaderboardValues, thinHistory,
   measure, store, publish, snapshotPerWallet,
-  PERIOD_MS, RUN_MS,
+  PERIOD_MS, RANGE_MS, RUN_MS,
 };

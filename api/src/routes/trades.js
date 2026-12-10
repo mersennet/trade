@@ -119,7 +119,9 @@ router.get('/user/:address', async (req, res) => {
     const result = await pool.query(
       `SELECT id, block_number, block_timestamp, market_id, taker, maker, side, price, size
        FROM trades WHERE taker = $1 OR maker = $1
-       ORDER BY block_timestamp DESC LIMIT $2 OFFSET $3`,
+       -- id breaks ties: a client paging with limit/offset (the portfolio's CSV
+       -- export) gets every row once.
+       ORDER BY block_timestamp DESC, id DESC LIMIT $2 OFFSET $3`,
       [addr, limit, offset]
     );
 
