@@ -1,20 +1,17 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { api, type TraderProfile, type TraderStatRow, type AccountHistory } from '@/lib/api';
+import { api, type TraderProfile, type TraderStatRow, type AccountHistory, type ResultRange, walletFill } from '@/lib/api';
 import EquityCurve from '@/components/shared/EquityCurve';
-import { DAY_MS, RESULT_TOOLTIP, formatDay, formatReturn, formatSigned, historyStartText, periodResult, returnOnDeposits } from '@/lib/pnl';
-import { formatNumber, formatPoints, formatUsd, formatUtcShort, shortenAddress, cn } from '@/lib/utils';
+import { RESULT_RANGES, RESULT_TOOLTIP, formatDay, formatReturn, formatSigned, historyStartText, periodResult, rangeCaption, rangeMs, returnOnDeposits } from '@/lib/pnl';
+import { formatNumber, formatPoints, formatPrice, formatUsd, formatUtcShort, shortenAddress, cn } from '@/lib/utils';
 
-type Period = '24h' | '7d' | '30d' | 'all';
+type Period = ResultRange;
 
 // The leaderboard table keys stats by daily/weekly/monthly/alltime; the UI
 // presents them as 24h/7d/30d/all.
 const PERIOD_KEY: Record<Period, string> = {
   '24h': 'daily', '7d': 'weekly', '30d': 'monthly', 'all': 'alltime',
-};
-const PERIOD_MS: Record<Period, number | null> = {
-  '24h': DAY_MS, '7d': 7 * DAY_MS, '30d': 30 * DAY_MS, 'all': null,
 };
 
 const num = (v: number | string | undefined): number => {
@@ -37,6 +34,11 @@ export default function TraderProfilePage() {
   const [history, setHistory] = useState<AccountHistory | null>(null);
   const [period, setPeriod] = useState<Period>('all');
   const [loading, setLoading] = useState(true);
+  const [symbols, setSymbols] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    api.getMarkets().then((r) => setSymbols(Object.fromEntries((r.markets || []).map((m) => [m.id, m.symbol])))).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!address) return;
@@ -62,7 +64,7 @@ export default function TraderProfilePage() {
   // headline, the line and the board agree. All time is the result itself; a period is the
   // change since the start of its window.
   const points = history?.points;
-  const result = useMemo(() => periodResult(points ?? [], PERIOD_MS[period]), [points, period]);
+  const result = useMemo(() => periodResult(points ?? [], rangeMs(period)), [points, period]);
   const returnPct = returnOnDeposits(result.value, history?.latest?.deposited);
   const tone = (v: number | null) => (v == null || v === 0 ? 'text-foreground' : v > 0 ? 'text-green' : 'text-red');
 
@@ -76,12 +78,12 @@ export default function TraderProfilePage() {
 
       <div className="bg-surface border border-border rounded-xl p-5">
         <div className="flex items-center gap-4 mb-4">
-          <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center">
+          <div className="w-12 h-12 shrink-0 rounded-full bg-primary/10 flex items-center justify-center">
             <span className="text-primary text-lg font-bold font-mono">{address.slice(2, 4).toUpperCase()}</span>
           </div>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-semibold text-foreground font-mono">{shortenAddress(address, 8)}</h2>
-            <p className="text-xs text-dim font-mono">{address}</p>
+            <p className="text-xs text-dim font-mono break-all">{address}</p>
           </div>
         </div>
       </div>
@@ -98,25 +100,31 @@ export default function TraderProfilePage() {
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-1">
-            {(['24h', '7d', '30d', 'all'] as Period[]).map((p) => (
+          {/* The range applies to the whole page: the chart, the change beside it and the tiles below. */}
+          <div className="flex items-center gap-1" role="group" aria-label="Range">
+            {RESULT_RANGES.map((r) => (
               <button
-                key={p}
-                onClick={() => setPeriod(p)}
+                key={r.key}
+                onClick={() => setPeriod(r.key)}
+                aria-pressed={period === r.key}
+                data-testid={`range-${r.key}`}
                 className={cn(
-                  'px-3 py-1 text-[11px] rounded-md transition-all',
-                  period === p ? 'bg-primary/10 text-primary border border-primary/20' : 'text-dim hover:text-muted'
+                  'px-3 py-1 text-xs font-mono rounded-md border transition-colors',
+                  period === r.key ? 'bg-primary/10 text-primary border-primary/20' : 'text-dim border-transparent hover:text-muted'
                 )}
-              >{p === 'all' ? 'All' : p.toUpperCase()}</button>
+              >{r.label}</button>
             ))}
           </div>
 
           <div className="bg-surface border border-border rounded-xl p-4" data-testid="trading-performance">
-            <div className="flex items-center justify-between mb-3 gap-2">
+            <div className="flex items-center justify-between flex-wrap mb-3 gap-x-4 gap-y-1">
               <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Trading Performance</h3>
-              <span className={cn('text-sm font-mono font-semibold cursor-help', tone(result.value))} title={RESULT_TOOLTIP}>
-                {formatSigned(result.value)}{result.value != null && ' MRSN'}
-              </span>
+              <p className="text-xs text-dim cursor-help" title={RESULT_TOOLTIP} data-testid="range-change">
+                {rangeCaption(period, result)}{' '}
+                <span className={cn('text-sm font-mono font-semibold', tone(result.value))}>
+                  {formatSigned(result.value)}{result.value != null && ' MRSN'}
+                </span>
+              </p>
             </div>
             {result.curve.length >= 2 ? (
               <EquityCurve data={result.curve} height={250} />
@@ -151,29 +159,33 @@ export default function TraderProfilePage() {
               <div className="px-4 py-3 border-b border-border">
                 <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Recent Trades</h3>
               </div>
-              <div className="max-h-96 overflow-y-auto">
-                <table className="w-full text-[11px]">
+              <div className="max-h-96 overflow-auto">
+                <table className="w-full text-[11px] whitespace-nowrap">
                   <thead><tr className="text-dim text-[10px] border-b border-border uppercase tracking-wider sticky top-0 bg-surface">
-                    <th className="text-left px-4 py-2 font-medium">Time</th>
+                    <th className="text-left px-4 py-2 font-medium">Time (UTC)</th>
                     <th className="text-left px-4 py-2 font-medium">Market</th>
                     <th className="text-center px-4 py-2 font-medium">Side</th>
                     <th className="text-right px-4 py-2 font-medium">Price</th>
                     <th className="text-right px-4 py-2 font-medium">Size</th>
                   </tr></thead>
                   <tbody>
-                    {trades.slice(0, 100).map((t) => (
-                      <tr key={t.id} className="border-b border-border/30 hover:bg-surface-2 transition-colors">
-                        <td className="px-4 py-2 text-dim font-mono">{new Date(t.time).toLocaleString()}</td>
-                        <td className="px-4 py-2 text-foreground">Market {t.marketId}</td>
-                        <td className="px-4 py-2 text-center">
-                          <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase',
-                            t.side === 'buy' ? 'bg-green/10 text-green' : 'bg-red/10 text-red'
-                          )}>{t.side}</span>
-                        </td>
-                        <td className="px-4 py-2 text-right text-foreground font-mono">{formatNumber(t.price, 2)}</td>
-                        <td className="px-4 py-2 text-right text-foreground font-mono">{formatNumber(t.size, 4)}</td>
-                      </tr>
-                    ))}
+                    {trades.slice(0, 100).map((t) => {
+                      // The side this wallet traded: the API's side is the taker's.
+                      const { side } = walletFill(t, address);
+                      return (
+                        <tr key={t.id} className="border-b border-border/30 hover:bg-surface-2 transition-colors">
+                          <td className="px-4 py-2 text-dim font-mono">{formatUtcShort(t.time, true)}</td>
+                          <td className="px-4 py-2 text-foreground">{symbols[Number(t.marketId)] ?? `Market ${t.marketId}`}</td>
+                          <td className="px-4 py-2 text-center">
+                            <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase',
+                              side === 'buy' ? 'bg-green/10 text-green' : 'bg-red/10 text-red'
+                            )}>{side}</span>
+                          </td>
+                          <td className="px-4 py-2 text-right text-foreground font-mono">{formatPrice(Number(t.price))}</td>
+                          <td className="px-4 py-2 text-right text-foreground font-mono">{formatNumber(Number(t.size), 4)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
