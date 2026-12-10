@@ -30,7 +30,8 @@ export default function WelcomeModal() {
           'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ) ?? []
       ).filter((el) => el.offsetParent !== null);
-    getFocusable()[0]?.focus();
+    // Start on the button, not on the first link in the text.
+    (node?.querySelector<HTMLElement>('[data-autofocus]') ?? getFocusable()[0])?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
       const focusable = getFocusable();
@@ -87,34 +88,23 @@ export default function WelcomeModal() {
             </div>
           </div>
 
-          {/* Intro */}
-          <p className="text-[13px] text-foreground/85 mb-4 leading-relaxed">
-            Mersennet Trade is an on-chain perpetuals exchange on the Mersennet <strong className="text-yellow">public testnet</strong>: every order is a transaction matched by the chain&apos;s native order book. Tokens here have no value.
-          </p>
-
-          {/* Bullet list */}
-          <ul className="space-y-2.5 mb-5 text-[13px] text-foreground/80">
-            <Bullet tone="green">
-              Connect a wallet,{' '}
-              <Link href="/faucet" className="underline text-primary hover:text-primary-hover">claim 1,001 free MRSN</Link>, deposit it as collateral and place a first order. The checklist on the trade page walks you through it.
-            </Bullet>
-            <Bullet tone="green">
-              Prices are quoted in USD; balances, margin and PnL are in MRSN. On the testnet one MRSN of collateral counts as one dollar of margin.
-            </Bullet>
-            <Bullet tone="green">
-              Earn <Link href="/points" className="underline text-primary hover:text-primary-hover">points</Link> by trading, running a node or pooling MRSN in the maker vault. With 1,000 MRSN you can{' '}
-              <Link href="/staking" className="underline text-primary hover:text-primary-hover">register as a validator</Link>.
-            </Bullet>
-            <Bullet tone="yellow">
-              Protocol upgrades land at announced block heights; the announcement bar and the staking page show the live schedule, and the explorer keeps the record of past ones.
-            </Bullet>
-            <Bullet tone="yellow">
-              Something off? Use the <Link href="/feedback" className="underline text-primary hover:text-primary-hover">feedback form</Link> or the Telegram chat.
-            </Bullet>
-          </ul>
+          {/* Three short lines: what this is, what the tokens are, how to start. */}
+          <div className="space-y-2.5 mb-5 text-[13px] text-foreground/85 leading-relaxed">
+            <p>
+              A perpetuals exchange on the Mersennet <strong className="text-yellow">public testnet</strong>. Every order is matched on chain.
+            </p>
+            <p>
+              All tokens here are testnet tokens. They have no value.
+            </p>
+            <p>
+              To start: connect a wallet,{' '}
+              <Link href="/faucet" className="underline text-primary hover:text-primary-hover">claim free MRSN from the faucet</Link>, deposit it, place an order.
+            </p>
+          </div>
 
           <button
             onClick={accept}
+            data-autofocus
             className="w-full py-2.5 text-[11px] font-extrabold uppercase tracking-[0.18em] transition premium-gradient shadow-[0_0_20px_rgba(43,217,106,0.25)]"
           >
             Enter the terminal
@@ -128,14 +118,5 @@ export default function WelcomeModal() {
         </div>
       </div>
     </div>
-  );
-}
-
-function Bullet({ tone, children }: { tone: 'green' | 'yellow'; children: React.ReactNode }) {
-  return (
-    <li className="flex gap-2">
-      <span className={tone === 'green' ? 'text-green mt-0.5 leading-tight' : 'text-yellow mt-0.5 leading-tight'} aria-hidden>●</span>
-      <span>{children}</span>
-    </li>
   );
 }
