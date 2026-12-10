@@ -462,11 +462,19 @@ button, a {
 }
 
 /* ================================================================== */
-/* CALM (prototype, 10 Dec 2026): the same terminal without the grain. */
-/* No scanlines or glow, a neutral dark ground, a text face for words   */
-/* and the mono face for numbers only, a 12 px floor, quiet labels.     */
+/* CALM (10 Dec 2026, Arturo: "I feel I have sand on my eyes").        */
+/* The same terminal without the grain: no scanlines, glow or          */
+/* vignette; a neutral dark ground with green kept for actions and     */
+/* rising prices; a text face for words and the mono face for numbers; */
+/* nothing under 12 px; labels in normal case; slightly round corners. */
+/* A layer over the PHOSPHOR rules above: remove this block to go back. */
 /* ================================================================== */
 :root {
+  --font-sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 2px; --radius-sm: 3px; --radius-md: 5px; --radius-lg: 8px; --radius-xl: 10px; --radius-2xl: 12px; --radius-3xl: 14px; --radius-4xl: 16px;
+}
+/* Dark palette only: the light theme keeps its own tokens. */
+:root:not([data-theme="light"]) {
   --background: #0c0e0d;
   --foreground: #e9ecea;
   --primary: #2fcf73;
@@ -481,17 +489,20 @@ button, a {
   --border-subtle: #1c211f;
   --green: #2fcf73;
   --red: #f0564a;
-  --muted: #b4bbb7;
-  --dim: #8e9792;
-  --font-sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --radius-xs: 2px; --radius-sm: 3px; --radius-md: 5px; --radius-lg: 8px; --radius-xl: 10px; --radius-2xl: 12px; --radius-3xl: 14px; --radius-4xl: 16px;
+  --muted: #b4bbb7; /* 9.6:1 on the ground */
+  --dim: #8e9792;   /* 6.3:1 on the ground */
 }
-body { font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+body {
+  font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  /* tabular figures in the text face also widen commas and full stops ("1 ,000") */
+  font-variant-numeric: normal;
+}
 body::after { display: none; }
 .crt-glow { text-shadow: none; }
 .page-glow::before { display: none; }
-/* numbers keep the mono face */
-.font-mono, .tabular-nums, input, table td { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; }
+/* numbers keep the mono face, aligned in columns */
+.font-mono, .tabular-nums, input, table td { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 /* a 12 px floor */
 .text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 12px; line-height: 1.35; }
 .text-\[11px\] { font-size: 12.5px; line-height: 1.4; }
@@ -502,4 +513,7 @@ body::after { display: none; }
 .sect { background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; padding: 6px 10px; border-bottom: 1px solid var(--border-color); }
 .label-caps { font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--dim); }
 .page-title { text-transform: none; letter-spacing: -0.01em; }
+.page-sub { font-size: 0.875rem; }
 .card { border-radius: 8px; }
+/* a text field in a row gives way before the row outgrows a phone screen */
+input, select, textarea { min-width: 0; }
