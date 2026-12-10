@@ -40,32 +40,89 @@ const weiToMrsn = (wei) => Number(wei / 10n ** 12n) / 1e6;
 const TTL_MS = 30_000;
 const cache = new Map();
 
-async function exchange(addr, protocol) {
-  const settlement = Number(protocol?.switches?.settlementHeight) || SETTLEMENT_HEIGHT;
-  const [{ rows }, collateral] = await Promise.all([
-    explorer.query(
-      `SELECT method_id, input, block_number FROM transactions
-        WHERE from_addr = $1 AND to_addr = $2 AND status = 1 AND method_id = ANY($3)`,
-      [addr, CLOB, [SEL.deposit, SEL.withdraw]],
-    ),
-    chain.getMarginCollateral(addr),
-  ]);
+const settlementHeight = (protocol) => Number(protocol?.switches?.settlementHeight) || SETTLEMENT_HEIGHT;
+
+// The exchange result is one method, shared by the account page (one wallet,
+// live) and the results job (every ranked wallet, accountResults.js):
+//   result = equity on the order book - (deposited - withdrawn)
+//   equity = native collateral + open PnL at the mark
+// Deposits and withdrawals are the wallet's own successful transactions to the
+// CLOB precompile, as the explorer database holds them. Fees, funding and
+// liquidations are all inside the collateral, so nothing else is needed.
+
+/**
+ * Deposited and withdrawn MRSN summed over one wallet's deposit and withdraw
+ * transactions (rows: method_id, input, block_number). The amount is the first
+ * ABI word of the input: wei before the settlement switch, MRSN from it. Pure.
+ */
+function sumCollateralFlows(rows, settlement = SETTLEMENT_HEIGHT) {
   let deposited = 0;
   let withdrawn = 0;
   for (const r of rows) {
-    const units = BigInt('0x' + (r.input.slice(10, 74) || '0'));
+    const units = BigInt('0x' + (String(r.input).slice(10, 74) || '0'));
     const amount = Number(r.block_number) < settlement ? weiToMrsn(units) : Number(units);
-    if (r.method_id === SEL.deposit) deposited += amount; else withdrawn += amount;
+    if (r.method_id === SEL.deposit) deposited += amount;
+    else if (r.method_id === SEL.withdraw) withdrawn += amount;
   }
+  return { deposited, withdrawn };
+}
+
+/** The result itself, in MRSN. Pure. */
+function exchangeResult({ equity, deposited, withdrawn }) {
+  return equity - (deposited - withdrawn);
+}
+
+/**
+ * Deposits and withdrawals of many wallets in one explorer query.
+ * Returns Map(address -> { deposited, withdrawn }); a wallet with no rows gets
+ * zeros, a wallet with a row that cannot be read gets { error } (never a
+ * partial sum).
+ */
+async function collateralFlows(addresses, settlement = SETTLEMENT_HEIGHT, db = explorer) {
+  const addrs = [...new Set(addresses.map((a) => String(a).toLowerCase()))];
+  const byWallet = new Map(addrs.map((a) => [a, []]));
+  if (addrs.length) {
+    // Successful deposit and withdraw calls sent by these wallets to the CLOB precompile.
+    const { rows } = await db.query(
+      `SELECT from_addr, method_id, input, block_number FROM transactions
+        WHERE from_addr = ANY($1) AND to_addr = $2 AND status = 1 AND method_id = ANY($3)`,
+      [addrs, CLOB, [SEL.deposit, SEL.withdraw]],
+    );
+    for (const r of rows) byWallet.get(String(r.from_addr).toLowerCase())?.push(r);
+  }
+  const out = new Map();
+  for (const [a, rows] of byWallet) {
+    try { out.set(a, sumCollateralFlows(rows, settlement)); } catch (e) { out.set(a, { error: e }); }
+  }
+  return out;
+}
+
+/**
+ * Chain reads for one wallet: native collateral plus open PnL at the mark.
+ * A position whose market has no mark counts at its entry price (open PnL 0);
+ * with `strict` that is an error instead, so a job never records such a value.
+ */
+async function exchangeEquity(addr, { strict = false } = {}) {
+  const collateral = await chain.getMarginCollateral(addr);
   let unrealized = 0;
-  for (const m of chain.MARKETS) {
+  for (const m of [...chain.MARKETS]) {
     const pos = await chain.getPosition(m.id, addr);
     if (!pos.size || Math.abs(pos.size) < 1e-12) continue;
-    const mark = (await chain.chainMarkOf(m.id).catch(() => null))?.usd || pos.entryPrice;
-    unrealized += pos.size * (mark - pos.entryPrice);
+    const mark = (await chain.chainMarkOf(m.id).catch(() => null))?.usd;
+    if (!mark && strict) throw new Error(`no mark price for market ${m.id}`);
+    unrealized += pos.size * ((mark || pos.entryPrice) - pos.entryPrice);
   }
-  const equity = collateral.native + unrealized;
-  return { mrsn: equity - (deposited - withdrawn), equity, unrealized, deposited, withdrawn };
+  return { equity: collateral.native + unrealized, unrealized };
+}
+
+async function exchange(addr, protocol) {
+  const [flows, { equity, unrealized }] = await Promise.all([
+    collateralFlows([addr], settlementHeight(protocol)),
+    exchangeEquity(addr),
+  ]);
+  const { deposited, withdrawn, error } = flows.get(String(addr).toLowerCase());
+  if (error) throw error;
+  return { mrsn: exchangeResult({ equity, deposited, withdrawn }), equity, unrealized, deposited, withdrawn };
 }
 
 async function vaultValueOnChain(addr) {
@@ -191,4 +248,4 @@ async function summary(address) {
   return body;
 }
 
-module.exports = { summary };
+module.exports = { summary, exchange, exchangeEquity, exchangeResult, collateralFlows, sumCollateralFlows, settlementHeight };
