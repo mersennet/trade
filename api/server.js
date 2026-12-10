@@ -482,6 +482,9 @@ if (STANDBY) {
   // Fees per day and payer for the revenue dashboard — primary only.
   try { require('./src/services/revenue').start(); } catch (e) { console.log('[api] revenue start:', e.message); }
 }
+// Exchange result per wallet every 10 minutes (leaderboard PnL, result history).
+// Started in both roles: each run asks the database and stays idle on a replica.
+try { require('./src/services/accountResults').start(); } catch (e) { console.log('[api] results start:', e.message); }
 
 // Unknown /api/v1 route → JSON 404 (not the HTML default); anything thrown
 // outside a route's own try/catch → sendError (400 for bad input, 500 sans

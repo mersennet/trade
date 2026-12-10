@@ -664,22 +664,19 @@ async function updateLeaderboard() {
       // Rows not rewritten by this run are traders with nothing in the window
       // any more: removed below, so the daily/weekly boards never show stale rows.
       const runAt = (await pool.query('SELECT NOW() AS t')).rows[0].t;
-      // Per-trader PnL approximation: signed cash-flow over the period, in
-      // USD. Negative for buys, positive for sells. Equals realized PnL when
-      // positions net to zero, otherwise reads as cost basis with wrong sign
-      // for open longs. Good enough for a beta leaderboard while we don't
-      // have a per-position cost-basis tracker — mark it as such in the UI.
-      //
-      // Per-market roundtrips are used to derive a directionally correct
-      // win/loss count: for each (trader, market) pair the cash-flow PnL is
-      // computed in isolation, and we count it as a "win" if positive and a
-      // "loss" if negative. This collapses partial fills into a single bucket
-      // per market which is a reasonable beta heuristic.
+      // This job owns volume, trade_count and which wallets are on the board.
+      // pnl and pnl_pct belong to the API's results job (api/src/services/
+      // accountResults.js: equity on the order book plus withdrawals minus
+      // deposits, every 10 minutes). The signed cash flow of taker fills that
+      // used to be written here as "PnL" was not profit (a wallet that sold
+      // more than it bought read as millions up), and the win/loss counts and
+      // best/worst trade derived from it were wrong with it. So a new wallet
+      // starts with all of them at 0, and on conflict they are left alone:
+      // writing them here would undo the API's figures every 5 minutes.
       await pool.query(
         `WITH per_market AS (
            SELECT taker AS address,
                   market_id,
-                  SUM(CASE WHEN side = 'buy' THEN -(price * size) ELSE price * size END)::numeric / ${priceScaleSql('market_id')} AS raw_pnl,
                   SUM(price * size)::numeric / ${priceScaleSql('market_id')} AS raw_vol,
                   COUNT(*) AS trade_count
            FROM trades
@@ -694,37 +691,29 @@ async function updateLeaderboard() {
              -- board, as they do off the points: the two lists must agree.
              AND LOWER(taker) NOT IN (SELECT address FROM excluded_addresses)
              -- Same trades as points: a zero-rated market only from its relist
-             -- (before it, ARB traded at prices up to 1e10 and made PnL in the billions).
+             -- (before it, ARB traded at prices up to 1e10).
              AND ${countedTradeSql('$5')}
            GROUP BY taker, market_id
          ),
          agg AS (
            SELECT address,
-                  SUM(raw_pnl) / $3::numeric AS pnl,
                   SUM(raw_vol) / $3::numeric AS volume,
-                  SUM(trade_count) AS trade_count,
-                  COUNT(*) FILTER (WHERE raw_pnl > 0) AS win_count,
-                  COUNT(*) FILTER (WHERE raw_pnl < 0) AS loss_count,
-                  COALESCE(MAX(raw_pnl) / $3::numeric, 0) AS best_trade,
-                  COALESCE(MIN(raw_pnl) / $3::numeric, 0) AS worst_trade
+                  SUM(trade_count) AS trade_count
            FROM per_market
            GROUP BY address
          )
          INSERT INTO leaderboard (
-           address, period, pnl, volume, trade_count,
-           win_count, loss_count, best_trade, worst_trade
+           address, period, volume, trade_count,
+           pnl, win_count, loss_count, best_trade, worst_trade
          )
-         SELECT address, $1 AS period, pnl, volume, trade_count,
-                win_count, loss_count, best_trade, worst_trade
+         SELECT address, $1 AS period, volume, trade_count,
+                0, 0, 0, 0, 0
          FROM agg
          ON CONFLICT (address, period) DO UPDATE SET
-           pnl         = EXCLUDED.pnl,
            volume      = EXCLUDED.volume,
            trade_count = EXCLUDED.trade_count,
-           win_count   = EXCLUDED.win_count,
-           loss_count  = EXCLUDED.loss_count,
-           best_trade  = EXCLUDED.best_trade,
-           worst_trade = EXCLUDED.worst_trade,
+           -- Always refreshed: the DELETE below removes every row this run did
+           -- not rewrite, by this column.
            updated_at  = NOW()`,
         [period.name, period.interval, TRADE_USD_SCALE, BOT_ADDRESSES, POINTS_ZERO_MARKETS]
       );
