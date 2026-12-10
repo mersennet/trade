@@ -2,6 +2,7 @@ const { Router } = require('express');
 const pool = require('../db/pool');
 const chain = require('../services/chain');
 const { FEE_TIERS, FEES_CHARGED } = require('../services/feeTiers');
+const { networkTotalsFrom } = require('../services/networkTotals');
 const { sendError } = require('../middleware/httpError');
 const { createSwrCache } = require('../services/swrCache');
 const oiService = require('../services/openInterest');
@@ -42,26 +43,34 @@ function totalOpenInterest() {
   return total;
 }
 
+/** Vault NAV, total stake (self + delegated, every registered validator) and the insurance fund, in MRSN. */
+async function networkTotals() {
+  const [vault, vset, protocol] = await Promise.all([
+    pool.query('SELECT total_tvl FROM vault_state ORDER BY id DESC LIMIT 1').then((r) => r.rows[0] || null).catch(() => null),
+    chain.rpcCall('mersennet_validatorSet', []).catch(() => null),
+    chain.getProtocol().catch(() => null),
+  ]);
+  return networkTotalsFrom(vault, vset, protocol, chain.unitsToMrsn);
+}
+
 async function computeStats() {
   const [vol24h, slow] = await Promise.all([
     pool.query(`SELECT COALESCE(SUM(${chain.notionalSql('trades')}), 0)::float8 as v FROM trades WHERE block_timestamp > NOW() - interval '24 hours'`),
     slowStats.get('all'),
   ]);
   if (!slow) throw new Error('stats not ready yet');
-  const [stakingStateDb, insuranceFund, vaultTvl] = await Promise.all([
-    pool.query('SELECT total_staked FROM staking_state WHERE id = 1').catch(() => ({ rows: [] })),
-    chain.getInsuranceFundUsd().catch(() => 0),
-    chain.getVaultTvlUsd().catch(() => 0),
-  ]);
+  const totals = await networkTotals();
   const openInterest = totalOpenInterest();
   return {
     volume24h: Number(vol24h.rows[0].v),
     volume7d: slow.volume7d,
     totalTrades: slow.totalTrades,
     uniqueTraders: slow.uniqueTraders,
-    vaultTvl,
-    totalStaked: Number(stakingStateDb.rows[0]?.total_staked || 0),
-    insuranceFund,
+    // MRSN, from the vault's last NAV, the validator set and the order-book protocol state
+    // (null while a source is unreachable; these were fixed zeros until 10 Dec 2026).
+    vaultTvl: totals.vaultTvl,
+    totalStaked: totals.totalStaked,
+    insuranceFund: totals.insuranceFund,
     openInterest,
   };
 }

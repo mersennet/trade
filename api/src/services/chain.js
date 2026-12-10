@@ -515,26 +515,6 @@ async function isLiquidatable(marketId, address) {
 // Stats that came from the earlier contract-based vault/perp engine don't exist as
 // dedicated chain reads here; the indexer aggregates them from fills.
 async function getOpenInterest() { return '0'; }
-async function getInsuranceFundUsd() { return 0; }
-async function getPnlPoolUsd() { return 0; }
-async function getVaultTvlUsd() { return 0; }
-
-async function getMarketConfig(marketId) {
-  const m = MARKETS.find((x) => x.id === Number(marketId));
-  if (!m) return null;
-  return {
-    enabled: true,
-    initialMarginBps: Math.floor(10000 / m.maxLeverage),
-    maintenanceMarginBps: Math.floor(10000 / m.maxLeverage / 2),
-    takerFeeBps: 5,
-    makerFeeBps: 2,
-    liquidationFeeBps: 50,
-    fundingIntervalSec: 8 * 3600,
-    cumulativeFunding: '0',
-    lastFundingTime: 0,
-  };
-}
-
 // ---------------------------------------------------------------------
 // Order book — native on-chain CLOB via mersennet_orders_* RPC
 // ---------------------------------------------------------------------
@@ -862,11 +842,7 @@ module.exports = {
   markFromBook,
   getOraclePriceForDisplay,
   getOpenInterest,
-  getInsuranceFundUsd,
-  getPnlPoolUsd,
-  getVaultTvlUsd,
   isLiquidatable,
-  getMarketConfig,
   getOnChainVotingPower,
   // Order book (on-chain CLOB)
   getOrderBook,

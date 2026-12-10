@@ -199,21 +199,31 @@ export async function getValidatorsFull(): Promise<ValidatorFull[]> {
   });
   const body = await res.json();
   if (body.error) throw new Error(body.error.message || 'staking RPC error');
-  type Raw = { address: string; selfStake: string; delegatedTotal: string; commissionBps: number };
+  type Raw = { address: string; selfStake: string; delegatedTotal: string; commissionBps: number; votingStake?: string };
   return ((body.result || []) as Raw[]).map((v) => {
-    // The node reports the consensus weight (self-stake + delegations) under
-    // `selfStake`; the registry's real self-stake is that minus the pool. An
-    // operator with 40,000 bonded and 5,000 delegated saw "45,000 self-stake"
-    // here and 40,000 in the validator set on the same page.
-    const weight = BigInt(v.selfStake ?? '0');
     const delegated = BigInt(v.delegatedTotal ?? '0');
     return {
       address: v.address,
-      selfStake: (weight > delegated ? weight - delegated : weight).toString(),
+      selfStake: selfStakeOf(v.selfStake, v.delegatedTotal, v.votingStake).toString(),
       delegatedTotal: delegated.toString(),
       commissionBps: Number(v.commissionBps ?? 0),
     };
   });
+}
+
+/**
+ * The operator's own bonded stake from a `mersennet_staking_getValidators` row.
+ * A node that also reports `votingStake` gives the real self-stake in `selfStake`
+ * (voting = self + delegated). An older node put the consensus weight (self +
+ * delegations) under `selfStake` and had no `votingStake`: there the self-stake is
+ * that minus the pool. Subtracting on a current node understated every validator's
+ * self-stake by its delegations (a genesis validator showed 996,618 for 1,000,000).
+ */
+export function selfStakeOf(selfStake?: string, delegatedTotal?: string, votingStake?: string): bigint {
+  const self = BigInt(selfStake ?? '0');
+  if (votingStake != null) return self;
+  const delegated = BigInt(delegatedTotal ?? '0');
+  return self > delegated ? self - delegated : self;
 }
 
 /**

@@ -262,7 +262,8 @@ async function computeFast() {
       volume7d: num(tradeTotals.volume_7d), humanVolume7d: num(tradeTotals.human_volume_7d),
       tradesTotal: num(tradeTotals.trades_total), humanTradesTotal: num(tradeTotals.human_trades_total),
       volumeTotal: num(tradeTotals.volume_total), humanVolumeTotal: num(tradeTotals.human_volume_total),
-      markets: protocol && Array.isArray(protocol.markets) ? protocol.markets.length : null,
+      // The perpetuals the terminal lists (the chain also carries test markets nobody trades).
+      markets: chain.MARKETS.length,
     },
     tvl: {
       orderBookCollateralMrsn: tvlBook.collateralMrsn,
