@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { useStore } from '@/stores/useStore';
 import { api } from '@/lib/api';
 import { subscribe as subscribeWs } from '@/lib/wsHub';
@@ -144,6 +144,35 @@ const TF_MS: Record<string, number> = {
   '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800,
 };
 
+// ---------- Time-axis labels ----------
+//
+// One label format per timeframe (UTC, like the crosshair). The library's
+// default mixes bare day numbers ("9") with hours ("12:00") on the same axis.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+type AxisFormat = 'time' | 'datetime' | 'date';
+function axisFormat(tf: string): AxisFormat {
+  if (tf === '1d' || tf === '1w') return 'date';       // 10 Dec
+  if (tf === '1h' || tf === '4h') return 'datetime';   // 10 Dec 15:00
+  return 'time';                                        // 15:00
+}
+/** Widest label of the format, in characters: the library spaces the ticks by it. */
+const AXIS_LABEL_CHARS: Record<AxisFormat, number> = { time: 5, datetime: 12, date: 6 };
+/** Width of one axis character (11 px monospace) and half a label of the timeframe's format, in pixels. */
+const AXIS_CHAR_PX = 6.7;
+const axisHalfLabelPx = (tf: string) => Math.ceil((AXIS_LABEL_CHARS[axisFormat(tf)] * AXIS_CHAR_PX) / 2) + 4;
+function formatAxisTime(time: unknown, tf: string): string {
+  const d = typeof time === 'number'
+    ? new Date(time * 1000)
+    : typeof time === 'string'
+      ? new Date(time)
+      : new Date(Date.UTC((time as { year: number }).year, (time as { month: number }).month - 1, (time as { day: number }).day));
+  const fmt = axisFormat(tf);
+  const date = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  const clock = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return fmt === 'date' ? date : fmt === 'time' ? clock : `${date} ${clock}`;
+}
+
 // ---------- Price-axis precision ----------
 //
 // lightweight-charts defaults to precision=2 / minMove=0.01, which is fine for
@@ -210,6 +239,15 @@ export default function Chart() {
   // candles API returned no real trade history for this market/timeframe.
   const [isSynthetic, setIsSynthetic] = useState(false);
   const candlesCache = useRef<any[]>([]);
+  // The market and timeframe on screen now. The chart is built once and its
+  // callbacks outlive the render that created them (a market restored right
+  // after load, a timeframe click), so they read these instead of a closure.
+  const marketIdRef = useRef(market.id);
+  const tfRef = useRef(tf);
+  useLayoutEffect(() => {
+    marketIdRef.current = market.id;
+    tfRef.current = tf;
+  });
   const drawClickCount = useRef(0);
   const drawTempPoint = useRef<{ time: number; price: number } | null>(null);
 
@@ -275,11 +313,39 @@ export default function Chart() {
       timeScale: {
         borderColor: isDark ? 'rgba(141,255,176,0.07)' : 'rgba(0,0,0,0.08)',
         timeVisible: true,
+        secondsVisible: false,
+        allowBoldLabels: false,
+        tickMarkFormatter: (time: unknown) => {
+          const label = formatAxisTime(time, tfRef.current);
+          // The library draws a label centred on its tick even when half of it
+          // falls outside the axis (it read "15:0" at the right edge). A label
+          // that does not fit whole is left out; its tick and grid line stay.
+          try {
+            const ts = chartRef.current?.timeScale();
+            const x = ts?.timeToCoordinate(time as never);
+            if (ts && x != null) {
+              const half = (label.length * AXIS_CHAR_PX) / 2 + 2;
+              if (x < half || x > ts.width() - half) return '';
+            }
+          } catch { /* chart mid-rebuild: show the label */ }
+          return label;
+        },
+        tickMarkMaxCharacterLength: AXIS_LABEL_CHARS[axisFormat(tfRef.current)],
+        // Room right of the last candle for the label under it.
+        rightOffsetPixels: axisHalfLabelPx(tfRef.current),
       },
       handleScroll: { vertTouchDrag: false },
     } as any);
 
     chartRef.current = chart;
+    // The library caches formatted labels, and whether a label fits depends on
+    // where its tick sits now: format again when the visible range moves
+    // (scroll, zoom, resize, new data). Re-applying the options is how the
+    // library drops that cache; it changes nothing else.
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (chartRef.current !== chart) return;
+      try { chart.timeScale().applyOptions({}); } catch { /* chart disposed */ }
+    });
 
     // Seed the price-axis precision from whatever price hint is currently in
     // the store. Refined later by the precisionUpdate effect once a fresh
@@ -533,6 +599,17 @@ export default function Chart() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [market.id, tf, (tickers[market.id] as { oracleMarkUsd?: number } | undefined)?.oracleMarkUsd]);
 
+  // Tick spacing and right padding follow the timeframe's label format. Only on
+  // a timeframe change: this also scrolls the chart back to the latest candle.
+  useEffect(() => {
+    try {
+      chartRef.current?.timeScale().applyOptions({
+        tickMarkMaxCharacterLength: AXIS_LABEL_CHARS[axisFormat(tf)],
+        rightOffsetPixels: axisHalfLabelPx(tf),
+      });
+    } catch { /* chart mid-rebuild: buildChart applies both */ }
+  }, [tf]);
+
   // Position + bracket overlay lines (entry / liquidation / TP / SL) drawn on
   // the main series — Hyperliquid-style visual position management.
   const positions = useStore((s) => s.positions);
@@ -657,10 +734,16 @@ export default function Chart() {
   async function loadCandles() {
     const refs = seriesRefs.current;
     if (!refs.main) return;
+    // Always the market and timeframe on screen, and an answer for one the
+    // user has since left is dropped (it used to paint over the new market).
+    const marketId = marketIdRef.current;
+    const tf = tfRef.current;
+    const stale = () => marketIdRef.current !== marketId || tfRef.current !== tf || seriesRefs.current.main !== refs.main;
     try {
       const now = Date.now();
       const from = now - 14 * 24 * 3600 * 1000;
-      const { candles } = await api.getCandles(market.id, tf, from, now);
+      const { candles } = await api.getCandles(marketId, tf, from, now);
+      if (stale()) return;
       if (candles.length > 0) {
         candlesCache.current = candles;
         applyData(candles);
@@ -675,12 +758,13 @@ export default function Chart() {
     // so we never show a stale store value (e.g. $1 when MRSN is actually $0.02).
     let seedPrice = 0;
     try {
-      const ticker = await api.getTicker(market.id);
+      const ticker = await api.getTicker(marketId);
       const t = ticker as { markPrice?: number; oracleMarkUsd?: number } | undefined;
       seedPrice = t?.oracleMarkUsd || t?.markPrice || 0;
     } catch {
       // ignore — generateSyntheticCandles will use store/default
     }
+    if (stale()) return;
     const s = generateSyntheticCandles(seedPrice);
     candlesCache.current = s;
     applyData(s);
@@ -750,6 +834,8 @@ export default function Chart() {
   function generateSyntheticCandles(seedOverride = 0) {
     const now = Math.floor(Date.now() / 1000);
     const candles = [];
+    // Read the store now: this can run from a chart built on an earlier render.
+    const { market, tickers } = useStore.getState();
     const ticker = tickers[market.id];
     // Priority: explicit seed (from fresh API call) → store ticker oracle → store ticker mark → default.
     type ExtendedTicker = { markPrice?: number; oracleMarkUsd?: number };
