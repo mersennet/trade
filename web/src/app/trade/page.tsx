@@ -1,10 +1,11 @@
 'use client';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import MarketBar from '@/components/trade/MarketBar';
 import MarketLoader from '@/components/trade/MarketLoader';
 import Chart from '@/components/trade/Chart';
 import OrderBook from '@/components/trade/OrderBook';
 import TradeForm from '@/components/trade/TradeForm';
+import OrderSheet, { OrderBar, ORDER_BAR_HEIGHT, KEEP_STRIP } from '@/components/trade/OrderSheet';
 import PositionsTable from '@/components/trade/PositionsTable';
 import AccountPanel from '@/components/trade/AccountPanel';
 import PrivacyPanel from '@/components/trade/PrivacyPanel';
@@ -62,6 +63,61 @@ const MOBILE_TABS: { key: MobileTab; label: string; icon: React.ReactNode }[] = 
 
 export default function TradePage() {
   const [mobileTab, setMobileTab] = useState<MobileTab>('chart');
+  // Phone: on the Chart and Book tabs Long and Short sit above the bottom
+  // navigation and open the order form as a sheet over the chart or book.
+  const sheetTab = mobileTab === 'chart' || mobileTab === 'book';
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetReturnFocus, setSheetReturnFocus] = useState<'buy' | 'sell' | null>(null);
+  // The tab behind the sheet shrinks to the room above it, so the chart re-fits
+  // and the book stays centred on the spread instead of sitting under the sheet.
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const [sheetKeepTop, setSheetKeepTop] = useState(0);
+  const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const openSheet = (side: 'buy' | 'sell') => {
+    useStore.getState().setTrade({ side });
+    setSheetReturnFocus(null);
+    setSheetHeight(0);
+    // A strip of the tab stays in view above the sheet.
+    setSheetKeepTop((mobilePanelRef.current?.getBoundingClientRect().top ?? 190) + KEEP_STRIP);
+    setSheetOpen(true);
+  };
+  // With the sheet open, the chart gives its toolbar rows (about 100 px on a
+  // phone) to the plot: the wrapper is lifted by the toolbar's height and the
+  // panel clips it. The toolbar is found by shape (the chart's first block, with
+  // buttons and no canvas); anything else leaves the chart as it is. A proper
+  // switch belongs in Chart.tsx.
+  const chartWrapRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const wrap = chartWrapRef.current;
+    if (!wrap || !sheetOpen || mobileTab !== 'chart') return;
+    const bar = wrap.firstElementChild?.firstElementChild as HTMLElement | null;
+    if (!bar || !bar.querySelector('button') || bar.querySelector('canvas')) return;
+    const apply = () => {
+      const h = bar.offsetHeight;
+      const lift = h > 0 && h <= 160 ? h : 0;
+      wrap.style.marginTop = lift ? `-${lift}px` : '';
+      wrap.style.height = lift ? `calc(100% + ${lift}px)` : '';
+      bar.inert = lift > 0;
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => {
+      window.removeEventListener('resize', apply);
+      wrap.style.marginTop = '';
+      wrap.style.height = '';
+      bar.inert = false;
+    };
+  }, [sheetOpen, mobileTab]);
+  const closeSheet = useCallback(() => {
+    setSheetReturnFocus(useStore.getState().trade.side);
+    setSheetOpen(false);
+  }, []);
+  // The Trade and Positions tabs take the whole panel: the sheet goes away
+  // (also when a Deposit or first-order request switches the tab).
+  const goTab = useCallback((tab: MobileTab) => {
+    if (tab !== 'chart' && tab !== 'book') { setSheetOpen(false); setSheetReturnFocus(null); }
+    setMobileTab(tab);
+  }, []);
   // Which market opens: a first visit gets BTC/USD (the store default); after
   // that, the market this browser last had selected. A market picked on another
   // page in this session (Markets, Portfolio) is already both in the store and
@@ -90,11 +146,11 @@ export default function TradePage() {
   const depositRequestTs = useStore((s) => s.depositRequestTs);
   const firstOrderRequestTs = useStore((s) => s.firstOrderRequestTs);
   useEffect(() => {
-    if (firstOrderRequestTs) setMobileTab('trade');
-  }, [firstOrderRequestTs]);
+    if (firstOrderRequestTs) goTab('trade');
+  }, [firstOrderRequestTs, goTab]);
   useEffect(() => {
-    if (depositRequestTs) setMobileTab('trade');
-  }, [depositRequestTs]);
+    if (depositRequestTs) goTab('trade');
+  }, [depositRequestTs, goTab]);
   // First visit on a phone: open on the Trade tab, where the connect / faucet /
   // deposit checklist lives, instead of a chart with nothing to do. Returning
   // visitors (a wallet session or a finished checklist) keep the chart.
@@ -105,11 +161,11 @@ export default function TradePage() {
       const st = useStore.getState();
       const hasWallet = !!st.wallet.address;
       const done = hasWallet && localStorage.getItem(`mersennet-trade_onboarding_done_${st.wallet.address!.toLowerCase()}`) === '1';
-      if (!hasWallet || !done) setMobileTab('trade');
+      if (!hasWallet || !done) goTab('trade');
       sessionStorage.setItem('mersennet-trade_mobile_landed', '1');
     }, 700);
     return () => clearTimeout(t);
-  }, []);
+  }, [goTab]);
   // The faucet's "Place your first trade" CTA links to /trade?deposit=1:
   // open the account panel in deposit mode so claim → deposit is one motion.
   useEffect(() => {
@@ -178,7 +234,7 @@ export default function TradePage() {
         {MOBILE_TABS.map((tab) => (
           <button
             key={tab.key}
-            onClick={() => setMobileTab(tab.key)}
+            onClick={() => goTab(tab.key)}
             className={cn(
               'flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium transition-colors touch-manipulation',
               mobileTab === tab.key
@@ -196,9 +252,16 @@ export default function TradePage() {
           that takes the panel: market context (price, change) is already in the
           MarketBar above, and the chart strip that used to peek out behind the
           sheet showed only its toolbar, never the plot. */}
-      <div className="flex-1 md:hidden min-h-0 overflow-hidden relative">
+      <div
+        ref={mobilePanelRef}
+        className="flex-1 md:hidden min-h-0 overflow-hidden relative"
+        // Room for the Long / Short bar, or the open sheet, fixed over the bottom of these two tabs.
+        style={sheetTab ? { paddingBottom: sheetOpen && sheetHeight > 0 ? sheetHeight : ORDER_BAR_HEIGHT } : undefined}
+      >
         {mobileTab === 'chart' && (
-          <div className="h-full"><Chart /></div>
+          // The chart's plot asks for 300 px at least; on a phone it takes the room
+          // there is (less under the Long / Short bar or the sheet) instead of being cut off.
+          <div ref={chartWrapRef} className="h-full [&_.min-h-\[300px\]]:min-h-0"><Chart /></div>
         )}
         {mobileTab === 'book' && (
           <div className="h-full overflow-hidden"><OrderBook /></div>
@@ -214,6 +277,9 @@ export default function TradePage() {
           </div>
         )}
       </div>
+
+      {sheetTab && !sheetOpen && <OrderBar onOpen={openSheet} focusSide={sheetReturnFocus} />}
+      {sheetTab && sheetOpen && <OrderSheet onClose={closeSheet} onHeight={setSheetHeight} keepTop={sheetKeepTop} />}
 
       {/* Desktop layout - seamless grid with 1px shared borders, no rounded corners on inner panels */}
       <div className="hidden md:grid flex-1 min-h-0 border-t border-border gap-px bg-border" style={{ gridTemplateColumns: 'minmax(0, 1fr) 240px 280px' }}>
