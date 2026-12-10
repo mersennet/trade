@@ -4,6 +4,7 @@ const pool = require('../db/pool');
 const { dataCache } = require('../ws');
 const oi = require('../services/openInterest');
 const { sendError } = require('../middleware/httpError');
+const { createDayRangeReader } = require('../services/dayRange');
 
 const router = Router();
 
@@ -86,6 +87,10 @@ async function getMarketStats(marketId) {
   return { volume24h, trades24h, refClose, lastClose };
 }
 
+// 24h high / low of the traded prices (services/dayRange.js): read from the
+// trades table at most once per market every 30 s, not once per request.
+const getDayRange = createDayRangeReader({ db: pool });
+
 // 24h price-change cache lives in services/change24h.js so both the REST
 // endpoint and the WS broadcaster can read identical data and never race.
 const { getCachedChange24hPct } = require('../services/change24h');
@@ -95,6 +100,7 @@ router.get('/:marketId/ticker', async (req, res) => {
     const marketId = Number(req.params.marketId);
     const wsCache = dataCache?.tickers?.get(marketId);
     const { volume24h, trades24h, refClose, lastClose } = await getMarketStats(marketId);
+    const { high24h, low24h } = await getDayRange(marketId);
 
     // Chain prices are human × priceScale.
     const toUsd = (raw) => { const n = chain.toHumanPrice(marketId, raw); return n > 0 ? n : 0; };
@@ -155,6 +161,8 @@ router.get('/:marketId/ticker', async (req, res) => {
       ...(live && live.halted ? { halted: true } : {}),
       oracleMarkUsd, oracleAgeSec: oraclePx.age,
       volume24h, trades24h,
+      // Highest / lowest price traded in the last 24 h, human units; null when nothing traded.
+      high24h, low24h,
       openInterest, longAccounts, shortAccounts,
       change24h: Math.round(change24h * 100) / 100,
       timestamp: Date.now(),
