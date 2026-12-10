@@ -16,6 +16,7 @@ import { loadViewingKey, submitShieldedOrder, toChainUnits } from '@/lib/shielde
 import { floorLots, splitWholeLots } from '@/lib/lots';
 import { getPriceScale } from '@/lib/priceScale';
 import OneClickOffer, { oneClickOfferDone, markOneClickOfferDone } from '@/components/trade/OneClickOffer';
+import OrderStatusLine, { orderClock, useOrderStatus, type OrderTracker } from '@/components/trade/OrderStatusLine';
 // Stop / Trailing / TWAP are client-side conditional orders (see
 // hooks/useConditionalOrders): armed here, watched in the browser, executed as
 // signed orders when they trigger — silently with one-click, otherwise with a
@@ -396,6 +397,25 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
     return floorLots(collateral * r / riskPerUnit);
   };
 
+  // The last order's life in blocks, shown above Place order (OrderStatusLine).
+  // It goes away when the form is edited again: a change of market, side,
+  // type, size, a typed price or one of the settings below. Not while an order
+  // is being confirmed or sent, and not for what the form changes by itself
+  // (the size it empties after a submit, a price that follows the book).
+  const orderStatus = useOrderStatus();
+  const clearOrderStatus = orderStatus.clear;
+  const formEdits = [
+    market.id, trade.side, trade.orderType, trade.size, trade.tif, trade.leverage, trade.reduceOnly, trade.tpEnabled,
+    trade.tpPrice, trade.slPrice, trade.priceFollow, trade.priceFollow === 'off' ? trade.price : '',
+    postOnly, expiry, chase, triggerPrice, stopLimit, trailPct, scaleFrom, scaleTo, scaleCount, twapDuration, twapSlices,
+  ].join('|');
+  const formEditsSeen = useRef<string | null>(formEdits);
+  useEffect(() => {
+    if (confirming || loading) { formEditsSeen.current = null; return; }
+    if (formEditsSeen.current === null) { formEditsSeen.current = formEdits; return; }
+    if (formEditsSeen.current !== formEdits) { formEditsSeen.current = formEdits; clearOrderStatus(); }
+  }, [formEdits, confirming, loading, clearOrderStatus]);
+
   const handleSubmit = async () => {
     if (!isConnected || !address) {
       toast('Connect wallet first', 'error');
@@ -553,6 +573,9 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
   };
 
   const executeOrder = async (useOneClick: boolean) => {
+    // The click, for the status line under the form ("In block ... 1.8 s").
+    const clickedAt = orderClock();
+    let track: OrderTracker | null = null;
     setConfirming(false);
     if (!address) {
       toast('Connect wallet first', 'error');
@@ -718,6 +741,12 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
           setTrade({ size: '' });
           return;
         }
+        // One limit or market order, one transaction: the status line follows
+        // it from here (sent, in block, what it did). It only watches.
+        track = orderStatus.begin({
+          path: useOneClick ? 'oneClick' : 'wallet',
+          owner: orderOwner, marketId: market.id, base: market.base, isBuy: trade.side === 'buy', at: clickedAt,
+        });
         const ticker = tickers[market.id];
         let priceForOrder = trade.price;
         const { placeOrderOnChain, marketableLimitPrice } = await import('@/lib/orderSigning');
@@ -786,7 +815,7 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
           }
         }
         try {
-          await placeOrderOnChain(provider, {
+          const placed = await placeOrderOnChain(provider, {
             marketId: market.id,
             isBuy: trade.side === 'buy',
             priceUsd: priceForOrder,
@@ -796,7 +825,9 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
               ? { postOnly, expireAtBlock: expireAtBlock || undefined }
               : undefined,
             sessionKey: useOneClick ? sessionKey || undefined : undefined,
+            onSent: track.sent,
           });
+          track.mined(placed);
         } catch (e) {
           useStore.getState().removePendingOrder(tempId);
           const msg = (e as Error).message || '';
@@ -835,6 +866,7 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
         ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
         : raw;
       toast(`Order failed: ${msg}`, 'error');
+      track?.failed(msg);
       if (useStore.getState().soundEnabled) playSound('alert');
     } finally {
       setLoading(false);
@@ -1810,6 +1842,7 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
         data-submit-bar
         className="sticky bottom-0 md:bottom-6 z-10 bg-surface border-t border-border pt-2 -mx-2.5 px-2.5 -mb-2.5 pb-2.5 md:-mx-3 md:px-3 md:-mb-3 md:pb-3 xl:-mx-3.5 xl:px-3.5 xl:-mb-3.5 xl:pb-3.5"
       >
+        <OrderStatusLine status={orderStatus.status} className="mb-2" />
         <button
           data-submit-order
           // Without collateral the button is not dead: it opens the deposit panel
