@@ -12,7 +12,6 @@ const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 
 const num = (n: number, digits = 2) => Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: digits });
 const signed = (n: number, digits = 2) => (n > 0 ? '+' : n < 0 ? '−' : '') + num(n, digits);
-const signedUsd = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + '$' + num(n, Math.abs(n) >= 100 ? 0 : 2);
 const tone = (n: number | null) => (n == null || n === 0 ? 'text-foreground' : n > 0 ? 'text-green' : 'text-red');
 
 /** One sentence on how a product's figure is counted, from the API's detail. */
@@ -87,7 +86,7 @@ function Account() {
     <header className="mb-2">
       <h1 className="page-title">Account summary</h1>
       <p className="page-sub">
-        What this wallet has made or lost on every Mersennet product since it started, in MRSN and in dollars.
+        What this wallet has made or lost on every Mersennet product since it started, in testnet MRSN.
       </p>
     </header>
   );
@@ -130,10 +129,7 @@ function Account() {
             <p className={cn('mt-2 text-3xl font-mono font-semibold tabular-nums', tone(data.total.mrsn))}>
               {signed(data.total.mrsn)} <span className="text-base text-dim font-normal">MRSN</span>
             </p>
-            <p className="mt-1 text-sm text-dim font-mono tabular-nums">
-              {data.total.usd != null ? `≈ ${signedUsd(data.total.usd)}` : 'Dollar value unavailable'}
-              {data.mrsnUsd ? ` · 1 MRSN = $${data.mrsnUsd.toFixed(2)} on the testnet's MRSN/USD market` : ''}
-            </p>
+            <p className="mt-1 text-xs text-dim">Testnet MRSN has no monetary value.</p>
             {!data.complete && (
               <p className="mt-2 text-xs text-yellow">Some products could not be read just now; the total leaves them out and retries every minute.</p>
             )}
@@ -144,24 +140,20 @@ function Account() {
       </div>
 
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
-        <div className="hidden md:grid grid-cols-[150px_150px_130px_1fr_110px] gap-4 px-5 py-2.5 border-b border-border text-[10.5px] text-dim uppercase tracking-wider">
-          <span>Product</span><span className="text-right">MRSN</span><span className="text-right">Dollars</span><span>How it is counted</span><span />
+        <div className="hidden md:grid grid-cols-[150px_150px_1fr_110px] gap-4 px-5 py-2.5 border-b border-border text-[10.5px] text-dim uppercase tracking-wider">
+          <span>Product</span><span className="text-right">MRSN</span><span>How it is counted</span><span />
         </div>
         <div className="divide-y divide-border">
           {(data?.products ?? []).map((p) => {
             const link = productLink(p);
             return (
-              <div key={p.key} className="grid grid-cols-2 md:grid-cols-[150px_150px_130px_1fr_110px] gap-x-4 gap-y-1 px-5 py-3.5 items-center" data-testid={`account-${p.key}`}>
+              <div key={p.key} className="grid grid-cols-2 md:grid-cols-[150px_150px_1fr_110px] gap-x-4 gap-y-1 px-5 py-3.5 items-center" data-testid={`account-${p.key}`}>
                 <span className="text-sm text-foreground font-medium">{p.label}</span>
                 <span className={cn('text-right font-mono tabular-nums text-sm font-semibold', tone(p.mrsn))}>
                   {p.mrsn != null ? signed(p.mrsn) : '-'}
                 </span>
-                <span className="hidden md:block text-right font-mono tabular-nums text-sm text-dim">
-                  {p.usd != null ? signedUsd(p.usd) : '-'}
-                </span>
                 <span className="col-span-2 md:col-span-1 text-xs text-dim leading-relaxed">
                   {p.error ? 'Could not be read just now.' : howCounted(p)}
-                  <span className="md:hidden font-mono"> {p.usd != null ? `(${signedUsd(p.usd)})` : ''}</span>
                 </span>
                 {link.external ? (
                   <a href={link.href} target="_blank" rel="noopener" className="col-span-2 md:col-span-1 text-xs text-primary hover:underline md:text-right">{link.label} ↗</a>
@@ -176,9 +168,8 @@ function Account() {
       </div>
 
       <p className="text-[11px] text-dim leading-relaxed">
-        MRSN is a testnet token with no outside market: the dollar figures use the price on the testnet&apos;s MRSN/USD market and
-        are a sense of scale. Exchange results count the margin you deposited with your wallet; node earnings are worked out
-        epoch by epoch from the validator set and are an estimate. Updated every minute.
+        Exchange results count the margin you deposited with your wallet. Node earnings are worked out epoch by epoch
+        from the validator set and are an estimate. Updated every minute.
       </p>
     </div>
   );

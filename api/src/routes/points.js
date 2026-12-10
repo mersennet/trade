@@ -112,9 +112,17 @@ router.get('/leaderboard/season/:season', async (req, res) => {
        ORDER BY total_points DESC LIMIT $2`,
       [season, limit]
     );
+    // Every wallet with points this season, so a page can say "#7 of 110"
+    // while it lists only the first `limit`.
+    const ranked = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM points_balance
+       WHERE season = $1 AND total_points > 0 AND address NOT IN (SELECT address FROM excluded_addresses)`,
+      [season]
+    ).catch(() => null);
 
     res.json({
       season,
+      total: ranked ? ranked.rows[0].n : null,
       leaderboard: result.rows.map((r, i) => ({
         rank: i + 1,
         address: r.address,
