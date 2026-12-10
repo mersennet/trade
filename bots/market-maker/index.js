@@ -327,6 +327,7 @@ function buildOrders(marketId, mid) {
     return s;
   };
 
+  const anchor = Math.round(mid / tick) * tick;
   for (let i = 0; i < levels; i++) {
     const depth = i + 1;
 
@@ -342,12 +343,15 @@ function buildOrders(marketId, mid) {
     // The ask at a level is 0.8x to 1.25x of the bid's size, so the two sides of the book are
     // not mirror images. The factor depends on the price alone: a resting ask keeps its factor
     // from cycle to cycle and stays inside the 2x band that lets it hold its level.
-    const askFactor = 0.8 + 0.45 * (Math.abs(Math.sin((mid + depth * tick) * 12.9898 + marketId) * 43758.5453) % 1);
+    const askFactor = 0.8 + 0.45 * (Math.abs(Math.sin((anchor + depth * tick) * 12.9898 + marketId) * 43758.5453) % 1);
     const askSize = Math.max(1, Math.round(size * askFactor));
 
-    // Each level is exactly `depth * tick` away from mid
-    const bidPrice = mid - depth * tick;
-    const askPrice = mid + depth * tick;
+    // Each level is `depth * tick` away from the mid snapped to the tick grid. Centred on the
+    // exact mid, a move smaller than one tick shifted every level and the whole ladder was
+    // re-placed (10 Dec, with 10 levels: about 40 orders a cycle and cancels falling behind).
+    // On the grid a level keeps its price until the mid crosses a tick.
+    const bidPrice = anchor - depth * tick;
+    const askPrice = anchor + depth * tick;
 
     // Stale-liquidity guard. A resting bid far above (or ask far below) the
     // reference price is not a market — it is someone's forgotten order (the
