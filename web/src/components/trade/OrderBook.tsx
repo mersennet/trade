@@ -318,6 +318,8 @@ export default function OrderBook() {
                   No asks resting, sells fill instantly
                 </div>
               )}
+              {/* Picking a row fixes the limit price (priceFollow off): the
+                  order form stops following the book. */}
               <div className="overflow-y-auto flex flex-col-reverse min-h-0 max-h-[calc(50%-20px)]">
                 {asks.map((level, i) => (
                   <div
@@ -328,8 +330,8 @@ export default function OrderBook() {
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-red/8 font-mono transition-colors outline-none focus-visible:bg-red/12"
                     onMouseEnter={(e) => previewFor(asks, i, 'buy', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
-                    onClick={() => setTrade({ price: level.price.toString(), side: 'buy' })}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'buy' }); } }}
+                    onClick={() => setTrade({ price: level.price.toString(), side: 'buy', priceFollow: 'off' })}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'buy', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-red/[0.10]" style={{ width: `${level.pct}%` }} />
                     <span className="relative text-red font-semibold tabular-nums">{formatPrice(level.price)}</span>
@@ -366,8 +368,8 @@ export default function OrderBook() {
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-green/8 font-mono transition-colors outline-none focus-visible:bg-green/12"
                     onMouseEnter={(e) => previewFor(bids, i, 'sell', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
-                    onClick={() => setTrade({ price: level.price.toString(), side: 'sell' })}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'sell' }); } }}
+                    onClick={() => setTrade({ price: level.price.toString(), side: 'sell', priceFollow: 'off' })}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'sell', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-green/[0.10]" style={{ width: `${level.pct}%` }} />
                     <span className="relative text-green font-semibold tabular-nums">{formatPrice(level.price)}</span>

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import MarketBar from '@/components/trade/MarketBar';
 import MarketLoader from '@/components/trade/MarketLoader';
 import Chart from '@/components/trade/Chart';
@@ -16,7 +16,8 @@ import { useConditionalOrders } from '@/hooks/useConditionalOrders';
 import { usePriceAlerts } from '@/hooks/usePriceAlerts';
 import { useAccountEvents } from '@/hooks/useAccountEvents';
 import { cn, formatPrice } from '@/lib/utils';
-import { useStore } from '@/stores/useStore';
+import { useStore, readLastMarket, defaultMarket } from '@/stores/useStore';
+import { api } from '@/lib/api';
 
 type MobileTab = 'chart' | 'book' | 'trade' | 'positions';
 
@@ -61,6 +62,28 @@ const MOBILE_TABS: { key: MobileTab; label: string; icon: React.ReactNode }[] = 
 
 export default function TradePage() {
   const [mobileTab, setMobileTab] = useState<MobileTab>('chart');
+  // Which market opens: a first visit gets BTC/USD (the store default); after
+  // that, the market this browser last had selected. A market picked on another
+  // page in this session (Markets, Portfolio) is already both in the store and
+  // remembered, so it wins. Runs before the first paint, after hydration.
+  useLayoutEffect(() => {
+    const last = readLastMarket();
+    const st = useStore.getState();
+    if (last && last.id !== st.market.id) st.setMarket(last);
+    // A remembered (or default) market the chain no longer lists under that id
+    // falls back to the same symbol, then BTC/USD, then the first market.
+    let alive = true;
+    api.getMarkets().then(({ markets }) => {
+      if (!alive || !markets?.length) return;
+      const cur = useStore.getState().market;
+      if (markets.some((m) => m.id === cur.id && m.symbol === cur.symbol)) return;
+      const next = markets.find((m) => m.symbol === cur.symbol)
+        ?? markets.find((m) => m.symbol === defaultMarket.symbol)
+        ?? markets[0];
+      useStore.getState().setMarket(next);
+    }).catch(() => { /* the list is unavailable: keep the market as it is */ });
+    return () => { alive = false; };
+  }, []);
   // The header's Deposit button lands here from any page: on a phone the
   // account panel lives in the Trade tab, so switch to it (the panel then
   // scrolls itself into view and opens in deposit mode).
@@ -98,6 +121,28 @@ export default function TradePage() {
     }
   }, []);
   const { market, tickers } = useStore();
+  // Phone: the terminal ends exactly at the bottom navigation, whatever strips
+  // sit above it (the announcement bar is not part of the fixed 2.75rem the
+  // class below assumes). Without this the last ~30 px of the order sheet,
+  // where the submit bar sticks, sat under the navigation until the page was
+  // scrolled. Desktop keeps its flex layout.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [phoneTop, setPhoneTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const phone = !window.matchMedia('(min-width: 768px)').matches;
+      const top = phone ? Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY)) : null;
+      setPhoneTop((prev) => (prev === top ? prev : top));
+    };
+    measure();
+    // A strip appearing or being dismissed changes the document's height.
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.body);
+    window.addEventListener('resize', measure);
+    return () => { ro.disconnect(); window.removeEventListener('resize', measure); };
+  }, []);
   // Watch TP/SL brackets and fire signed closing orders when triggers cross.
   useBrackets();
   useConditionalOrders();
@@ -117,7 +162,11 @@ export default function TradePage() {
 
   return (
     // Desktop height subtracts header (3rem) + status line (1.5rem).
-    <div className="relative flex flex-col h-[calc(100dvh-2.75rem-3.25rem)] md:h-auto md:flex-1 md:min-h-0 md:-mb-6 overflow-hidden">
+    <div
+      ref={rootRef}
+      style={phoneTop != null ? { height: `calc(100dvh - ${phoneTop}px - 3.25rem)` } : undefined}
+      className="relative flex flex-col h-[calc(100dvh-2.75rem-3.25rem)] md:h-auto md:flex-1 md:min-h-0 md:-mb-6 overflow-hidden"
+    >
       <MarketLoader />
       <OnboardingTour />
       <div data-tour="market-bar">

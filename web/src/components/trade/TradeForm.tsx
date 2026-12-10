@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useId } from 'react';
 import { AGENT_GAS_TOPUP_MRSN } from '@/lib/agent';
 import { startPoll } from '@/lib/poll';
 import { faucetUrl } from '@/lib/links';
@@ -82,6 +82,7 @@ export default function TradeForm() {
   const collateral = useStore((s) => Number(s.wallet.collateral) || 0);
   const walletMrsn = useStore((s) => Number(s.wallet.balance || '0') / 1e18);
   const requestDeposit = useStore((s) => s.requestDeposit);
+  const requestConnect = useStore((s) => s.requestConnect);
   const faucetHref = faucetUrl(address);
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -110,6 +111,47 @@ export default function TradeForm() {
   const [twapDuration, setTwapDuration] = useState('15m');
   const [twapSlices, setTwapSlices] = useState('10');
   const [chaseReprices, setChaseReprices] = useState(0);
+  const [showLevHelp, setShowLevHelp] = useState(false);
+  // The form is mounted twice on some screens (phone sheet and desktop column).
+  const priceInputId = useId();
+
+  // Limit price: prefilled from the book and kept on it until the user types a
+  // price or picks a book row (trade.priceFollow 'off'). By default a Long
+  // follows the best bid and a Short the best ask, so the order rests as a
+  // maker order; the Bid / Mid / Ask buttons choose another reference.
+  const bestBid = Number(tickers[market.id]?.bestBid) || 0;
+  const bestAsk = Number(tickers[market.id]?.bestAsk) || 0;
+  // Book prices are already on the tick: only float noise is trimmed.
+  const fmtBookPrice = (p: number) => String(Number(p.toFixed(8)));
+  const followedRef: 'bid' | 'mid' | 'ask' | null = trade.priceFollow === 'off'
+    ? null
+    : trade.priceFollow === 'auto' ? (trade.side === 'buy' ? 'bid' : 'ask') : trade.priceFollow;
+  const bookPrice = (ref: 'bid' | 'mid' | 'ask'): string => {
+    if (ref === 'bid') return bestBid > 0 ? fmtBookPrice(bestBid) : '';
+    if (ref === 'ask') return bestAsk > 0 ? fmtBookPrice(bestAsk) : '';
+    if (!(bestBid > 0 && bestAsk > 0)) return '';
+    // Mid, rounded to the market's tick (half a tick rounds up).
+    const mid = Math.round((bestBid + bestAsk) / 2 / priceTick + 1e-9) * priceTick;
+    return mid > 0 ? fmtBookPrice(mid) : '';
+  };
+  const followedPrice = followedRef ? bookPrice(followedRef) : '';
+  useEffect(() => {
+    if (trade.orderType !== 'limit' || !followedPrice) return;
+    // The ticket being confirmed or sent keeps the price it was shown with.
+    if (confirming || loading) return;
+    if (followedPrice !== trade.price) setTrade({ price: followedPrice });
+  }, [trade.orderType, trade.price, followedPrice, confirming, loading, setTrade]);
+  // A price the book filled in belongs to the limit ticket only: leaving Limit
+  // hands the other order types the empty price field they always had.
+  const prevOrderType = useRef(trade.orderType);
+  useEffect(() => {
+    const prev = prevOrderType.current;
+    prevOrderType.current = trade.orderType;
+    if (prev === 'limit' && trade.orderType !== 'limit' && trade.priceFollow !== 'off' && trade.price !== '') {
+      setTrade({ price: '' });
+    }
+  }, [trade.orderType, trade.priceFollow, trade.price, setTrade]);
+
   const currentPosition = useMemo(() => {
     return positions.find((p) => p.marketId === market.id);
   }, [positions, market.id]);
@@ -194,15 +236,20 @@ export default function TradeForm() {
     // Reference price for the ticket: limit → entered price; stop → trigger
     // (or its limit); scale → midpoint of the ladder; market/trailing/TWAP →
     // current mark.
-    const price = trade.orderType === 'limit'
+    const mark = ticker?.markPrice || 0;
+    const entered = trade.orderType === 'limit'
       ? parseFloat(trade.price) || 0
       : trade.orderType === 'stop'
         ? (stopLimit ? parseFloat(trade.price) : parseFloat(triggerPrice)) || 0
         : trade.orderType === 'scale'
           ? ((parseFloat(scaleFrom) || 0) + (parseFloat(scaleTo) || 0)) / 2
-          : (ticker?.markPrice || 0);
+          : mark;
+    // A size alone is enough for the summary: until a price is entered it is
+    // worked out at the market's mark price (and says so).
+    const price = entered > 0 ? entered : mark;
+    const atMark = !(entered > 0) && trade.orderType !== 'market' && trade.orderType !== 'trailing' && trade.orderType !== 'twap';
     const size = parseFloat(trade.size) || 0;
-    if (!price || !size) return null;
+    if (!(price > 0) || !(size > 0)) return null;
 
     const notional = price * size;
     const marginRequired = notional / trade.leverage;
@@ -227,8 +274,10 @@ export default function TradeForm() {
     const preSwitchOversized = !!protocol && !protocol.settlementActive && isConnected
       && notional > collateral * (10000 / imBps);
 
-    return { notional, marginRequired, liquidationPrice, fee, preSwitchOversized };
+    return { notional, marginRequired, liquidationPrice, fee, preSwitchOversized, atMark };
   }, [tickers, market.id, trade, feeRates, feesCharged, stopLimit, triggerPrice, scaleFrom, scaleTo, protocol, collateral, isConnected]);
+
+  const leverageHint = t('trade.leverageHint', `Sizes this order from your available balance. Every fill joins your one ${market.base} position, which shows its effective leverage.`);
 
   const calcSize = () => {
     const r = parseFloat(riskPct) / 100;
@@ -679,7 +728,12 @@ export default function TradeForm() {
   };
 
   return (
-    <div ref={formRef} data-trade-form className={cn('relative bg-surface border border-border rounded-xl md:border-0 md:rounded-none p-2.5 md:p-3 xl:p-3.5 flex flex-col gap-2 overflow-hidden shrink-0 transition-shadow duration-500', formFlash && 'ring-2 ring-primary/70 ring-inset')}>
+    <div ref={formRef} data-trade-form className={cn(
+      // overflow-clip, not hidden: a hidden box is its own scroll container and
+      // would pin the sticky submit bar to the form instead of the panel.
+      'relative bg-surface border border-border rounded-xl md:border-0 md:rounded-none p-2.5 md:p-3 xl:p-3.5 flex flex-col gap-2 overflow-clip shrink-0 transition-shadow duration-500',
+      formFlash && 'ring-2 ring-primary/70 ring-inset',
+    )}>
       {/* Inline order confirmation — replaces the native window.confirm popup.
           Shows the full order ticket and keeps the user in the terminal. */}
       {confirming && (
@@ -824,11 +878,41 @@ export default function TradeForm() {
       {/* Price field */}
       {trade.orderType === 'limit' && (
         <div>
-          <label className="label-caps mb-1.5 flex justify-between"><span>{t('trade.price', 'Price')}</span><span>{market.quote}</span></label>
+          <div className="mb-1.5 flex items-center gap-2">
+            <label className="label-caps" htmlFor={priceInputId}>{t('trade.price', 'Price')}</label>
+            {/* Bid / Mid / Ask: set the price from the book and keep it there
+                (the lit one is being followed) until a price is typed. */}
+            <div className="flex gap-px bg-background rounded border border-border overflow-hidden" role="group" aria-label="Set the price from the order book">
+              {(['bid', 'mid', 'ask'] as const).map((ref) => {
+                const px = bookPrice(ref);
+                const name = ref === 'bid' ? 'best bid' : ref === 'ask' ? 'best ask' : 'mid price';
+                return (
+                  <button
+                    key={ref} type="button" data-price-ref={ref}
+                    disabled={!px}
+                    aria-pressed={followedRef === ref}
+                    title={!px ? `No ${name} on the book right now` : followedRef === ref ? `Following the ${name}. Type a price to fix it.` : `Use the ${name} (${px}) and follow it`}
+                    onClick={() => setTrade({
+                      price: px,
+                      // The maker side of the book is the default: keep it "auto" so a
+                      // later Long/Short switch moves to the other side of the book.
+                      priceFollow: ref === (trade.side === 'buy' ? 'bid' : 'ask') ? 'auto' : ref,
+                    })}
+                    className={cn(
+                      'px-1.5 py-0.5 text-[10px] font-medium leading-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+                      followedRef === ref ? 'bg-primary/15 text-primary' : 'bg-surface-2 text-dim hover:text-foreground',
+                    )}
+                  >{ref === 'bid' ? 'Bid' : ref === 'mid' ? 'Mid' : 'Ask'}</button>
+                );
+              })}
+            </div>
+            <span className="label-caps ml-auto">{market.quote}</span>
+          </div>
           <input
+            id={priceInputId} data-limit-price
             type="number" value={trade.price} step={priceStep} inputMode="decimal"
             aria-label={`Price (${market.quote})`}
-            onChange={(e) => setTrade({ price: e.target.value })}
+            onChange={(e) => setTrade({ price: e.target.value, priceFollow: 'off' })}
             placeholder={priceTick < 1 ? (0).toFixed(Math.ceil(-Math.log10(priceTick))) : '0'}
             className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
           />
@@ -1011,9 +1095,23 @@ export default function TradeForm() {
       {!isSpot && (
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="label-caps" title={market.marginEnforced ? 'Initial margin 10% of notional (10× max), maintenance 5%' : 'Max 10× from block 1,605,600 (10% initial margin). Until then the chain enforces no margin; the ticket keeps you inside the limit anyway.'}>
-              {t('trade.leverage', 'Leverage')} <span className="text-dim normal-case tracking-normal">· max {market.maxLeverage}×</span>
-            </label>
+            <span className="flex items-center gap-1.5">
+              <label className="label-caps" title={market.marginEnforced ? 'Initial margin 10% of notional (10× max), maintenance 5%' : 'Max 10× from block 1,605,600 (10% initial margin). Until then the chain enforces no margin; the ticket keeps you inside the limit anyway.'}>
+                {t('trade.leverage', 'Leverage')} <span className="text-dim normal-case tracking-normal">· max {market.maxLeverage}×</span>
+              </label>
+              <button
+                type="button" data-leverage-help
+                onClick={() => setShowLevHelp((v) => !v)}
+                aria-expanded={showLevHelp}
+                aria-label="What leverage does on this order"
+                title={leverageHint}
+                className={cn('shrink-0 transition-colors', showLevHelp ? 'text-primary' : 'text-dim hover:text-foreground')}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <circle cx="12" cy="12" r="10" /><line x1="12" y1="11" x2="12" y2="16" /><line x1="12" y1="7.5" x2="12" y2="7.5" />
+                </svg>
+              </button>
+            </span>
             <span className="text-xs font-mono font-bold text-primary-bright">{Math.min(trade.leverage, market.maxLeverage)}×</span>
           </div>
           {/* The slider runs on the same scale as the marks below it: piecewise
@@ -1046,9 +1144,9 @@ export default function TradeForm() {
               );
             })}
           </div>
-          <p className="mt-1 text-[10.5px] leading-snug text-dim">
-            {t('trade.leverageHint', `Sizes this order from your available balance. Every fill joins your one ${market.base} position, which shows its effective leverage.`)}
-          </p>
+          {showLevHelp && (
+            <p className="mt-1 text-[10.5px] leading-snug text-dim" data-testid="leverage-help">{leverageHint}</p>
+          )}
         </div>
       )}
 
@@ -1223,40 +1321,14 @@ export default function TradeForm() {
           {market.symbol} is halted: its mark moved 3x from the epoch&apos;s opening. New orders are refused until a repair reopens the market; positions are held at {formatPrice(tickers[market.id]?.markPrice ?? 0)}.
         </div>
       )}
-      <button
-        data-submit-order
-        // Without collateral the button is not dead: it opens the deposit panel
-        // (a disabled button with a not-allowed cursor explained nothing).
-        onClick={(!isSpot && collateral <= 0 && !trade.reduceOnly) ? () => requestDeposit() : handleSubmit}
-        disabled={loading || !isConnected || halted}
-        className={cn(
-          // On phones the form lives in a bottom sheet: keep the action in view
-          // while the fields above scroll (sticky within the sheet's scroller).
-          'w-full py-2.5 min-h-[44px] md:min-h-0 text-[11px] font-extrabold uppercase tracking-[0.2em] transition-colors disabled:cursor-not-allowed mt-0.5 sticky bottom-0 md:static z-10',
-          !isConnected
-            ? 'bg-surface-2 text-dim border border-border'
-            : trade.side === 'buy'
-              ? 'bg-green hover:bg-primary-bright text-[#02120a] shadow-[0_0_18px_rgba(43,217,106,0.25)]'
-              : 'bg-red hover:bg-red/90 text-[#160503] shadow-[0_0_18px_rgba(255,77,61,0.2)]'
-        )}
-      >
-        {loading
-          ? t('trade.placing', 'Placing…')
-          : !isConnected
-            ? t('common.connectWallet', 'Connect Wallet')
-            : halted
-              ? 'Market halted'
-              : (!isSpot && collateral <= 0 && !trade.reduceOnly)
-                ? 'Deposit collateral first'
-                : t('trade.placeOrder', 'Place Order')}
-      </button>
-
       {/* Order Summary — notional is the headline number (how traders actually
           size), the rest stays small. */}
       {orderSummary && (
-        <div className="space-y-1.5 pt-1">
+        <div className="space-y-1.5 pt-1" data-testid="order-summary">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-muted font-medium">Order Value</span>
+            <span className="text-[11px] text-muted font-medium">
+              Order Value{orderSummary.atMark && <span className="text-dim font-normal" title="No price entered yet: worked out at the market's mark price"> · at mark</span>}
+            </span>
             <span className="font-mono text-[15px] font-semibold text-foreground tabular-nums">
               {formatNumber(orderSummary.notional, 2)} <span className="text-[10px] text-dim font-normal">{market.quote}</span>
             </span>
@@ -1294,6 +1366,43 @@ export default function TradeForm() {
           )}
         </div>
       )}
+      {/* The action stays in view: this bar sticks to the bottom of the order
+          panel's scroll area (the right column on desktop, the sheet on a
+          phone) while the fields above scroll under its solid background.
+          On desktop the column runs 1.5rem under the fixed status line, so
+          the bar stops above it. */}
+      <div
+        data-submit-bar
+        className="sticky bottom-0 md:bottom-6 z-10 bg-surface border-t border-border pt-2 -mx-2.5 px-2.5 -mb-2.5 pb-2.5 md:-mx-3 md:px-3 md:-mb-3 md:pb-3 xl:-mx-3.5 xl:px-3.5 xl:-mb-3.5 xl:pb-3.5"
+      >
+        <button
+          data-submit-order
+          // Without collateral the button is not dead: it opens the deposit panel
+          // (a disabled button with a not-allowed cursor explained nothing).
+          // Before a wallet is connected it opens the wallet menu, like every other "Connect" on the page.
+          onClick={!isConnected ? () => requestConnect() : (!isSpot && collateral <= 0 && !trade.reduceOnly) ? () => requestDeposit() : handleSubmit}
+          disabled={loading || (isConnected && halted)}
+          className={cn(
+            'w-full py-2.5 min-h-[44px] md:min-h-0 text-[11px] font-extrabold uppercase tracking-[0.2em] transition-colors disabled:cursor-not-allowed',
+            !isConnected
+              ? 'bg-surface-2 text-dim border border-border hover:text-foreground hover:border-primary/40'
+              : trade.side === 'buy'
+                ? 'bg-green hover:bg-primary-bright text-[#02120a] shadow-[0_0_18px_rgba(43,217,106,0.25)]'
+                : 'bg-red hover:bg-red/90 text-[#160503] shadow-[0_0_18px_rgba(255,77,61,0.2)]'
+          )}
+        >
+          {loading
+            ? t('trade.placing', 'Placing…')
+            : !isConnected
+              ? t('common.connectWallet', 'Connect Wallet')
+              : halted
+                ? 'Market halted'
+                : (!isSpot && collateral <= 0 && !trade.reduceOnly)
+                  ? 'Deposit collateral first'
+                  : t('trade.placeOrder', 'Place Order')}
+        </button>
+      </div>
+
     </div>
   );
 }
