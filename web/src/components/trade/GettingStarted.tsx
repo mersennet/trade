@@ -4,6 +4,8 @@ import { faucetUrl } from '@/lib/links';
 import { useStore } from '@/stores/useStore';
 import { useWallet } from '@/hooks/useWallet';
 import { cn } from '@/lib/utils';
+import { getDefaultChain } from '@/lib/chain';
+import { startPoll } from '@/lib/poll';
 
 /**
  * First-trade checklist shown until the wallet has completed the onboarding
@@ -15,6 +17,11 @@ import { cn } from '@/lib/utils';
  * count and the list agree ("2 of 5 done" used to show four rows). Pending
  * steps carry their number, not an empty circle: an empty circle reads as a
  * radio button and invites a click that does nothing.
+ *
+ * "Get testnet MRSN" is one click: Claim opens the faucet in a new tab with
+ * the wallet filled in, and the row ticks itself when the MRSN arrives (the
+ * balance is read from the chain every few seconds while the step is open,
+ * and at once when the visitor comes back to this tab).
  *
  * Once the first order has been placed (or four steps are done) the list has
  * done its job: it folds to one line naming the step that is left and opens
@@ -48,6 +55,9 @@ export default function GettingStarted() {
     { address: null, dismissed: false, ordered: false },
   );
   const [expanded, setExpanded] = useState(false);
+  // Set by the Claim click: the row then says it is waiting, and the balance is read more often.
+  const [claimOpened, setClaimOpened] = useState(false);
+  const setWallet = useStore((s) => s.setWallet);
   const account = address ?? null;
   if (flags.address !== account) {
     setFlags({
@@ -56,6 +66,7 @@ export default function GettingStarted() {
       ordered: !!account && readFlag(firstOrderKey(account)),
     });
     setExpanded(false);
+    setClaimOpened(false);
   }
   // An open position or resting order proves the first order; remember it, so
   // the step stays done after the position is closed or the order fills.
@@ -68,6 +79,33 @@ export default function GettingStarted() {
   }, [address, hasOrderNow]);
   const dismissed = flags.dismissed;
 
+  // The faucet step, while it is open: read the wallet's balance from the chain
+  // until the claim lands, then stop (the step is done and this effect ends).
+  const awaitingFunds = isConnected && !!address && !dismissed && balance <= 0 && collateral <= 0;
+  useEffect(() => {
+    if (!awaitingFunds || !address) return;
+    let alive = true;
+    const read = async () => {
+      const res = await fetch(getDefaultChain().rpcUrls[0], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBalance', params: [address, 'latest'] }),
+      });
+      const json = await res.json();
+      if (!alive || typeof json.result !== 'string') return;
+      const wei = BigInt(json.result);
+      // Still the same wallet, and something arrived: the store's balance ticks the step.
+      if (wei > 0n && useStore.getState().wallet.address?.toLowerCase() === address.toLowerCase()) {
+        setWallet({ balance: wei.toString() });
+      }
+    };
+    const readNow = () => { read().catch(() => { /* the next read tries again */ }); };
+    readNow();
+    const stop = startPoll(read, claimOpened ? 3000 : 8000);
+    window.addEventListener('focus', readNow);
+    return () => { alive = false; stop(); window.removeEventListener('focus', readNow); };
+  }, [awaitingFunds, address, claimOpened, setWallet]);
+
   // Before a wallet is connected the whole ramp is one step; make it the
   // obvious first action instead of an empty account panel.
   if (!isConnected || !address) {
@@ -78,7 +116,7 @@ export default function GettingStarted() {
         </p>
         <div className="flex items-center gap-2">
           <StepMark n={1} done={false} current />
-          <span className="text-[11px] flex-1 text-foreground">Connect a wallet <span className="block text-[10px] text-dim">MetaMask, Rabby or any injected wallet · testnet, nothing at stake</span></span>
+          <span className="text-[11px] flex-1 text-foreground">Connect a wallet <span className="block text-[10px] text-dim">A browser wallet or WalletConnect. Testnet, nothing at stake.</span></span>
           <button
             onClick={() => requestConnect()}
             className="text-[10px] text-primary hover:underline font-medium"
@@ -95,14 +133,24 @@ export default function GettingStarted() {
       label: 'Connect a wallet',
       done: connected,
       action: null,
+      note: null,
     },
     {
       label: 'Get testnet MRSN',
+      note: claimOpened ? 'Waiting for your MRSN. This ticks by itself.' : null,
       // Having collateral implies the faucet step happened — don't show
       // step 2 done while step 1 is pending just because gas was spent.
       done: balance > 0 || collateral > 0,
       action: (
-        <a href={faucetUrl(address)} target="_blank" rel="noopener" className="text-[10px] text-primary hover:underline font-medium">Faucet ↗</a>
+        <a
+          href={faucetUrl(address)}
+          target="_blank"
+          rel="noopener"
+          onClick={() => setClaimOpened(true)}
+          title="Opens the faucet in a new tab with this wallet filled in"
+          data-testid="faucet-claim"
+          className="text-[10px] text-primary hover:underline font-medium whitespace-nowrap"
+        >{claimOpened ? 'Open faucet' : 'Claim'}<span className="sr-only"> testnet MRSN from the faucet (opens in a new tab)</span></a>
       ),
     },
     {
@@ -110,6 +158,7 @@ export default function GettingStarted() {
       // registered token collateral (USDC at its weight), so a USDC-only
       // deposit completes this step too.
       label: 'Deposit collateral',
+      note: null,
       done: collateral > 0,
       action: (
         <button
@@ -121,6 +170,7 @@ export default function GettingStarted() {
     {
       // Before the first order: with it enabled the order needs no wallet popup.
       label: 'Enable one-click trading',
+      note: null,
       done: oneClickEnabled,
       action: (
         <button
@@ -131,6 +181,7 @@ export default function GettingStarted() {
     },
     {
       label: 'Place first order',
+      note: null,
       done: hasOrderNow || flags.ordered,
       // Prefill the smallest real trade — a 1-unit market buy on the selected
       // market — and bring the ticket on screen; the user only presses Buy.
@@ -219,6 +270,12 @@ export default function GettingStarted() {
             <StepMark n={i + 1} done={s.done} current={i === currentIdx} />
             <span className={cn('text-[11px] flex-1', s.done ? 'text-dim line-through' : i === currentIdx ? 'text-foreground' : 'text-dim')}>
               {s.label}
+              {!s.done && s.note && (
+                <span className="flex items-start gap-1.5 text-[10px] text-dim" role="status">
+                  <span aria-hidden className="w-1.5 h-1.5 mt-[5px] rounded-full bg-yellow animate-pulse motion-reduce:animate-none shrink-0" />
+                  {s.note}
+                </span>
+              )}
             </span>
             {!s.done && s.action}
           </div>
