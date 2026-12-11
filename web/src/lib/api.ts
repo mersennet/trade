@@ -126,6 +126,9 @@ export const api = {
   /** The whole result history, or with `range` (24h, 7d, 30d, all) the points from that range's baseline snapshot on. */
   getAccountHistory: (addr: string, range?: ResultRange) =>
     apiFetch<AccountHistory>(`/account/${addr}/history${range ? `?range=${range}` : ''}`),
+  /** A wallet's own fills aggregated per day, market and hour for the range. */
+  getAccountAnalytics: (addr: string, range: ResultRange) =>
+    apiFetch<AccountAnalytics>(`/account/${addr}/analytics?range=${range}`),
   getRevenue: (adminKey: string) => apiFetch<RevenueReport>('/admin/revenue', { headers: { 'X-Admin-Key': adminKey } }),
   getPointsLeaderboard: (season = 1) => apiFetch<{ leaderboard: PointsEntry[] }>(`/points/leaderboard/season/${season}?limit=100`),
   getSprint: () => memo('sprint', 15_000, () => apiFetch<SprintStatus>('/points/sprint')),
@@ -144,11 +147,9 @@ export const api = {
     apiFetch<{ unstaked: number }>('/staking/unstake', { method: 'POST', body: JSON.stringify({ address, amount }) }),
   claimRewards: (address: string) =>
     apiFetch<{ claimed: number }>('/staking/claim', { method: 'POST', body: JSON.stringify({ address }) }),
-  getCompetitions: (status?: string) =>
-    apiFetch<{ competitions: Competition[] }>(`/competitions${status ? `?status=${status}` : ''}`),
-  getCompetition: (id: number) => apiFetch<CompetitionDetail>(`/competitions/${id}`),
-  joinCompetition: (id: number, address: string) =>
-    apiFetch<{ joined: boolean }>(`/competitions/${id}/join`, { method: 'POST', body: JSON.stringify({ address }) }),
+  /** The weekly sprint in full: both boards, past winners and, with an address, that wallet's own places. */
+  getSprintOverview: (address?: string | null) =>
+    memo(`sprint-overview:${address || ''}`, 15_000, () => apiFetch<SprintOverview>(`/competitions/sprint${address ? `?address=${address}` : ''}`)),
   // Referral attribution (wallet-signed, first code wins)
   getReferralStatus: (wallet: string) => apiFetch<ReferralStatus>(`/referrals/status/${wallet}`),
   getReferralMessage: (code: string, wallet: string) => apiFetch<{ message: string }>(`/referrals/message?code=${encodeURIComponent(code)}&wallet=${wallet}`),
@@ -215,12 +216,17 @@ export const api = {
     apiFetch<{ order: unknown }>('/prelaunch/order', { method: 'POST', body: JSON.stringify(data) }),
   getPrelaunchPositions: (address: string) => apiFetch<{ positions: PrelaunchPosition[] }>(`/prelaunch/positions/${address}`),
 
-  // Whales
-  getWhaleActivity: (minValue?: number) => apiFetch<{ trades: WhaleTrade[] }>(`/whales/activity${minValue ? `?min_value=${minValue}` : ''}`),
-  getWhaleWallets: () => apiFetch<{ wallets: WhaleWallet[] }>('/whales/wallets'),
-  getWhaleAlerts: (address: string) => apiFetch<{ alerts: WhaleAlert[] }>(`/whales/alerts/${address}`),
-  createWhaleAlert: (data: { address: string; market_id?: number; threshold: number }) =>
-    apiFetch<{ alert: WhaleAlert }>('/whales/alerts', { method: 'POST', body: JSON.stringify(data) }),
+  // Large trades by people (bots and the Maker Vault left out)
+  getLargeTrades: (filter: { market?: number | null; min?: number | null; hours?: number; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (filter.market != null) q.set('market', String(filter.market));
+    if (filter.min != null) q.set('min', String(filter.min));
+    if (filter.hours != null) q.set('hours', String(filter.hours));
+    if (filter.limit != null) q.set('limit', String(filter.limit));
+    const qs = q.toString();
+    return apiFetch<LargeTradesFeed>(`/whales/activity${qs ? `?${qs}` : ''}`);
+  },
+  getLargeTradesToday: () => memo('whales-today', 30_000, () => apiFetch<LargeTradesToday>('/whales/today')),
 
   // AI Agents
   getAgents: (address: string) => apiFetch<{ agents: TradingAgent[] }>(`/agents/${address}`),
@@ -397,6 +403,30 @@ export interface TraderStatRow {
   max_drawdown?: number | string;
 }
 export interface TraderProfile { address: string; stats: Record<string, TraderStatRow>; recentTrades: Trade[]; }
+/** Fills and USD notional of one slice (a day, a market, an hour) of a wallet's trading. */
+export interface AnalyticsBucket { fills: number; takerFills: number; makerFills: number; volume: number; takerVolume: number; makerVolume: number; buyVolume: number; sellVolume: number; }
+/**
+ * GET /account/:address/analytics: the wallet's own fills in the range, each
+ * counted once (as the taker, or as the maker of somebody else's order).
+ * Shares are percentages of volume; a figure that does not exist is null.
+ */
+export interface AccountAnalytics {
+  address: string;
+  range: ResultRange;
+  since: string | null;
+  until: string;
+  totals: AnalyticsBucket & { takerShare: number | null; makerShare: number | null; averageFill: number | null; largestFill: number | null; firstFill: string | null; lastFill: string | null; activeDays: number };
+  /** Every UTC day of the range, oldest first (from the first fill for all time). */
+  byDay: (AnalyticsBucket & { day: string })[];
+  /** Largest volume first. */
+  byMarket: (AnalyticsBucket & { marketId: number; symbol: string; share: number | null })[];
+  /** The 24 UTC hours of the day. */
+  byHour: (AnalyticsBucket & { hour: number })[];
+  mostTraded: { marketId: number; symbol: string; volume: number; fills: number; share: number | null } | null;
+  busiestHour: { hour: number; fills: number; volume: number } | null;
+  /** `paid` is 0 where the order book charges no fee and null where it charges one (no fee is recorded per fill). */
+  fees: { charged: boolean; paid: number | null };
+}
 export interface AdoptionStats {
   generatedAt: string; note: string;
   wallets: { fundedByFaucet: number | null; sendersTotal: number | null; activeSenders24h: number | null; activeSenders7d: number | null; activeSenders30d: number | null; humanTradersTotal: number | null; humanTraders24h: number | null; humanTraders7d: number | null; humanTraders30d: number | null; botWallets: number | null; vaultDepositors: number | null; pointsHolders: number | null; referrals: number | null; fundedPerDay: { day: string; wallets: number }[] };
@@ -456,8 +486,39 @@ export interface VaultState { totalShares: number; totalTvl: number; totalPnl: n
 export interface VaultUserState { address: string; shares: number; value: number; shareOfVault: string; lpPoints?: number; history: unknown[]; }
 export interface StakingState { totalStaked: number; totalRewardsDistributed: number; rewardRate: number; stakersCount: number; }
 export interface StakingUserState { address: string; staked: number; rewardsPending: number; unbonding: number; unbondAvailableAt: string | null; }
-export interface Competition { id: number; name: string; description: string; comp_type: string; start_at: string; end_at: string; prize_pool: number; status: string; }
-export interface CompetitionDetail { competition: Competition; standings: { address: string; pnl: number; roi: number; volume: number; rank: number }[]; }
+/** GET /competitions/sprint: the weekly sprint in full. */
+export interface SprintOverview {
+  id: string;
+  name: string;
+  weekStart: string;
+  awardAt: string;
+  /** Bonus points for places 1, 2 and 3 by volume. */
+  prizes: number[];
+  prizeUnit: string;
+  /** Wallets with volume this week (the board lists the first 100). */
+  participants: number;
+  standings: { rank: number; address: string; volume: number; trades: number }[];
+  /** The same week ranked by result: for display, `prize` is always null. */
+  resultBoard: {
+    prize: null;
+    /** USD of volume this week a wallet needs to be listed. */
+    minVolume: number;
+    eligible: number;
+    /** Wallets with enough volume but no result snapshot yet. */
+    unmeasured: number;
+    /** The result history starts after the week did: figures are measured from `historySince`. */
+    historyShort: boolean;
+    historySince: string | null;
+    updatedAt: string | null;
+    standings: { rank: number; address: string; result: number; volume: number; since: string | null; partial: boolean }[];
+  };
+  viewer: {
+    volume: { address: string; rank: number | null; volume: number; trades: number; prize: number | null; behindPrize: number | null; aheadOfNext: number | null } | null;
+    result: { address: string; rank: number | null; result: number | null; partial: boolean; volume: number; volumeNeeded: number; measured: boolean | null } | null;
+  } | null;
+  winners: { weekStart: string; winners: { rank: number; address: string; volume: number; points: number }[] }[];
+  generatedAt: string;
+}
 export interface BuilderCode { code: string; owner: string; label: string; fee_share_bps: number; total_volume: number; total_fees_earned: number; total_orders: number; }
 export interface ChainHealth { ok: boolean; head: number; headAgeSec: number; avgBlockMs: number; window: number; timestamp: number; }
 export interface ProtocolStats { volume24h: number; volume7d: number; totalTrades: number; uniqueTraders: number; markets: number; blockHeight: number; vaultTvl: number; totalStaked: number; insuranceFund: number; feeTiers?: FeeTier[]; feesCharged?: boolean; }
@@ -476,9 +537,16 @@ export interface OptionPosition { id: number; contract_id: number; underlying: s
 export interface OptionGreeks { contractId?: number; delta: number; gamma: number; theta: number; vega: number; rho?: number; iv: number; }
 export interface PrelaunchMarket { id: number; symbol: string; token_name: string; launch_date: string; status: string; last_price: number; volume: number; }
 export interface PrelaunchPosition { id: number; market_id: number; symbol: string; side: string; size: number; entry_price: number; mark_price: number; pnl: number; }
-export interface WhaleTrade { id: number; market_id: number; symbol: string; side: string; price: number; size: number; value: number; taker: string; time: string; }
-export interface WhaleWallet { address: string; volume: number; trades: number; pnl: number | null; last_active: string; }
-export interface WhaleAlert { id: number; address: string; market_id: number | null; threshold: number; created_at: string; }
+/**
+ * One large fill by a person. `trader` is the person on the fill (the taker
+ * when the taker is a person, otherwise the maker), `side` the side that
+ * person took, `counterparty` the maker when both sides are people.
+ */
+export interface LargeTrade { id: string; time: string; block: number; marketId: number; symbol: string; trader: string; role: 'taker' | 'maker'; side: 'buy' | 'sell'; counterparty: string | null; price: number; size: number; notional: number; }
+/** GET /whales/activity. `thresholds` is the default minimum (USD notional) of every listed market. */
+export interface LargeTradesFeed { trades: LargeTrade[]; thresholds: { marketId: number; symbol: string; minUsd: number }[]; filter: { market: number | null; minUsd: number | null; hours: number; limit: number }; generatedAt: string; }
+/** GET /whales/today: the last 24 hours. A fill counts for its taker and for its maker. */
+export interface LargeTradesToday { since: string; hours: number; largest: LargeTrade[]; traders: { rank: number; address: string; fills: number; volume: number; largestFill: number; lastFill: string | null }[]; generatedAt: string; }
 export interface TradingAgent { id: number; owner: string; name: string; strategy: string; markets: number[]; params: Record<string, number>; risk_limits: Record<string, number>; status: string; pnl: number; trades: number; created_at: string; }
 export interface AgentPerformance { totalTrades: number; totalPnl: number; winRate: number; avgTrade: number; maxDrawdown: number; sharpe: number; trades: { time: string; pnl: number; market_id: number; side: string }[]; }
 export interface RfqRequest { id: number; requester: string; market_id: number; side: string; size: number; status: string; created_at: string; }

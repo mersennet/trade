@@ -10,10 +10,13 @@ export default function AddressAvatar({
   address,
   size = 24,
   className,
+  initials: showInitials = true,
 }: {
   address: string;
   size?: number;
   className?: string;
+  /** False: the coloured disc alone. For small avatars, whose two letters would be under 12 px. */
+  initials?: boolean;
 }) {
   const hex = address.toLowerCase().replace(/^0x/, '').padEnd(8, '0');
   const h1 = parseInt(hex.slice(0, 3), 16) % 360;
@@ -31,7 +34,7 @@ export default function AddressAvatar({
       }}
       aria-hidden
     >
-      {initials}
+      {showInitials ? initials : null}
     </span>
   );
 }

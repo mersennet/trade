@@ -30,11 +30,11 @@ export interface Announcement {
 // (showWhen) sit above the standing ones so they lead while they apply.
 export const ANNOUNCEMENTS: Announcement[] = [
   {
-    // For traders: the weekly sprint (indexer award every Monday 00:00 UTC; amounts as on /points and /leaderboard).
+    // For traders: the weekly sprint (indexer award every Monday 00:00 UTC; amounts as on /points and /competitions).
     id: 'weekly-sprint-2026-12',
     text: 'Top 3 traders by volume this week earn 3,000, 2,000 and 1,000 points.',
     short: 'Top 3 by volume this week earn points',
-    link: { href: '/leaderboard', label: 'See the standings' },
+    link: { href: '/competitions', label: 'See the standings' },
   },
   {
     // For newcomers: where the first MRSN comes from.

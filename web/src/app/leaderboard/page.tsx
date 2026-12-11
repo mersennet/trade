@@ -102,10 +102,10 @@ export default function LeaderboardPage() {
       </header>
 
       {/* Weekly sprint — awarded by the indexer every Monday 00:00 UTC. Its space
-          is held while it loads (97 px wide, 272 px on a phone where the columns
+          is held while it loads (104 px wide, 292 px on a phone where the columns
           stack): arriving late, it pushed the whole board down. */}
       {!sprintSettled && (
-        <div aria-hidden className="bg-surface border border-border rounded-xl min-h-[272px] md:min-h-[180px] lg:min-h-[97px]" />
+        <div aria-hidden className="bg-surface border border-border rounded-xl min-h-[292px] md:min-h-[200px] lg:min-h-[104px]" />
       )}
       {sprint && (
         <div className="bg-surface border border-border rounded-xl px-4 py-3 flex flex-wrap items-start gap-4" data-testid="weekly-sprint">
@@ -115,6 +115,7 @@ export default function LeaderboardPage() {
               Top 3 traders by volume this week earn <span className="font-mono">{sprint.prizes.map((p) => p.toLocaleString()).join(' / ')}</span> bonus points.
             </p>
             <p className="text-[11px] text-dim mt-0.5">Week resets Monday 00:00 UTC · next award in {fmtCountdown(sprint.awardAt)} · bots excluded</p>
+            <p className="text-[11px] mt-1"><Link href="/competitions" className="text-primary hover:underline" data-testid="sprint-more">Full standings, rules and past winners</Link></p>
           </div>
           <div className="flex-1 min-w-[240px]">
             <p className="text-[10px] uppercase tracking-wider text-dim">Current week</p>

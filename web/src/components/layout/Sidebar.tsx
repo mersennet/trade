@@ -14,12 +14,12 @@ function Icon({ d, size = 16 }: { d: string; size?: number }) {
 }
 
 // Navigation is scoped to the features that are live and backed by real
-// on-chain data. Exploratory/roadmap pages (analytics, copy-trading, AI
-// agents, whales, OTC, competitions, governance, sub-accounts) still exist as
-// routes but are not advertised here: surfacing a dozen empty "coming soon"
-// screens made the flagship feel unfinished.
+// on-chain data. Pages that are hidden until the chain supports them
+// (config/hiddenRoutes.ts) and the one remaining preview (/create-market) are
+// not linked here: surfacing a dozen empty "coming soon" screens made the
+// flagship feel unfinished.
 //
-// Twelve links under three small headings. The DOM order is the reading and
+// Fifteen links under three small headings. The DOM order is the reading and
 // the keyboard order: Trade, Earn, More, each top to bottom.
 interface NavItem { href: string; label: string; tKey?: string; icon: React.ReactNode }
 const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
@@ -41,6 +41,11 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: '/account', label: 'Account', tKey: 'nav.account', icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 3v18h18" /><path d="m7 15 4-4 3 3 5-6" />
+        </svg>
+      )},
+      { href: '/analytics', label: 'Analytics', tKey: 'nav.analytics', icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12a9 9 0 1 1-9-9" /><path d="M21 3v6h-6" /><path d="M12 7v5l3 2" />
         </svg>
       )},
     ],
@@ -74,6 +79,11 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
           <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5C7 4 6 9 6 9ZM18 9h1.5a2.5 2.5 0 0 0 0-5C17 4 18 9 18 9Z" /><path d="M4 22h16" /><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" /><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
         </svg>
       )},
+      { href: '/competitions', label: 'Competitions', tKey: 'nav.competitions', icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="8" r="6" /><path d="M15.5 13 17 22l-5-3-5 3 1.5-9" />
+        </svg>
+      )},
     ],
   },
   {
@@ -83,6 +93,11 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: '/stats', label: 'Stats', tKey: 'nav.stats', icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 20h18M6 16V10M11 16V4M16 16v-7M21 16v-3" />
+        </svg>
+      )},
+      { href: '/whales', label: 'Large trades', icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 17h4l3-9 4 13 3-8h4" />
         </svg>
       )},
       { href: '/feedback', label: 'Feedback', icon: (

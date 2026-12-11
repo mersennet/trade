@@ -553,3 +553,13 @@ input, select, textarea { min-width: 0; }
   line-height: 1.45;
   max-height: round(down, calc(50% - 20px), calc(1lh + 8px));
 }
+
+/* Chart series (taker and maker, in that fixed order). Blue and orange: green
+   and red stay reserved for rising and falling. Separation checked for colour
+   vision deficiencies on both surfaces; the light orange is under 3:1 against
+   its ground, so every chart that uses it also has a legend and a table view. */
+:root { --series-1: #338ced; --series-2: #e76624; }
+[data-theme="light"] { --series-1: #257de0; --series-2: #f47230; }
+/* Words inside a table cell (cells are in the mono face for their numbers):
+   the text face. Tailwind's own font-sans class is the mono face here. */
+.font-text { font-family: var(--font-sans); font-variant-numeric: normal; }

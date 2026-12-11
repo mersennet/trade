@@ -9,7 +9,7 @@ import { startPoll } from '@/lib/poll';
  * Where the connected trader stands in the weekly sprint (the top three by
  * volume win points; the week resets Monday 00:00 UTC), as one line in the
  * last 48 hours of the week: "Weekly sprint: you are 4th, $1.2M behind 3rd".
- * It links to the leaderboard and can be hidden for the rest of the week.
+ * It links to the competitions page and can be hidden for the rest of the week.
  *
  * Nothing is shown, and nothing is fetched, outside those 48 hours, without a
  * wallet, or for a wallet with no volume this week.
@@ -126,8 +126,8 @@ export default function SprintStanding() {
       className="shrink-0 flex items-center justify-center gap-1 pl-3 pr-1.5 py-1 bg-surface border-b border-border text-[12px] text-dim md:fixed md:bottom-0 md:left-[19rem] md:right-[17rem] md:z-[41] md:h-6 md:p-0 md:bg-transparent md:border-0 md:pointer-events-none"
     >
       <Link
-        href="/leaderboard"
-        title={`${sentence}. The top 3 by volume this week win points. Open the leaderboard.`}
+        href="/competitions"
+        title={`${sentence}. The top 3 by volume this week win points. Open the standings.`}
         className="min-w-0 truncate hover:text-foreground transition-colors md:pointer-events-auto max-md:flex-1"
       >
         <span className="text-muted md:max-lg:hidden">Weekly sprint: </span>

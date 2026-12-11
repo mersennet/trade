@@ -311,7 +311,7 @@ function HowToEarn() {
     { action: 'Node runner',   desc: '500 points a day per operator wallet with a verified, online node (one node counts per operator). Verify yours in the box on this page.' },
     { action: 'Vault LP',      desc: <>0.1 point per MRSN per day deposited in the <Link href="/vault" className={link}>maker vault</Link> (1,000 MRSN for a day = 100 points), credited every few minutes. Deposits opened September 20, 2026 (block 1,605,600).</> },
     { action: 'Referrals',     desc: <>10% of referee trading points: share your code from the <Link href="/referrals" className={link}>Referrals page</Link>; the referee confirms with one signature</> },
-    { action: 'Weekly sprint', desc: <>Top 3 by volume each week (Monday 00:00 UTC): 3,000 / 2,000 / 1,000 bonus points. Standings are on the <Link href="/leaderboard" className={link}>leaderboard</Link>.</> },
+    { action: 'Weekly sprint', desc: <>Top 3 by volume each week (Monday 00:00 UTC): 3,000 / 2,000 / 1,000 bonus points. Standings and rules are on the <Link href="/competitions" className={link}>Competitions page</Link>.</> },
     { action: 'Bug bounty',    desc: <>A security issue reported privately to <a href="mailto:security@mersennet.com" className={link}>security@mersennet.com</a>: 50,000 / 20,000 / 5,000 / 1,000 bonus points by severity. Rules in the docs (Points: Season 1)</> },
   ];
   return (

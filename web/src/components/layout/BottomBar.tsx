@@ -67,6 +67,7 @@ const MORE_GROUPS: { id: string; label: string; links: { href: string; label: st
     label: 'Trade',
     links: [
       { href: '/account', label: 'Account', tKey: 'nav.account' },
+      { href: '/analytics', label: 'Analytics', tKey: 'nav.analytics' },
     ],
   },
   {
@@ -77,6 +78,7 @@ const MORE_GROUPS: { id: string; label: string; links: { href: string; label: st
       { href: '/points', label: 'Points', tKey: 'nav.points' },
       { href: '/referrals', label: 'Referrals', tKey: 'nav.referrals' },
       { href: '/leaderboard', label: 'Leaderboard', tKey: 'nav.leaderboard' },
+      { href: '/competitions', label: 'Competitions', tKey: 'nav.competitions' },
     ],
   },
   {
@@ -84,6 +86,7 @@ const MORE_GROUPS: { id: string; label: string; links: { href: string; label: st
     label: 'More',
     links: [
       { href: '/stats', label: 'Stats', tKey: 'nav.stats' },
+      { href: '/whales', label: 'Large trades' },
       { href: '/feedback', label: 'Feedback' },
       { href: '/api', label: 'API', tKey: 'nav.api' },
     ],

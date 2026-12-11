@@ -1,10 +1,7 @@
 import type { Metadata } from 'next';
 
-// Roadmap preview (see config/previewRoutes.ts): reachable by URL, not indexed.
-export const metadata: Metadata = {
-  title: 'Competitions (preview)',
-  robots: { index: false, follow: false },
-};
+// Route title (the root layout's template appends "· Mersennet Trade").
+export const metadata: Metadata = { title: 'Competitions', description: 'The weekly sprint: the three wallets with the most traded volume each week win bonus points. Standings, rules and past winners.' };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return children;
