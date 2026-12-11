@@ -202,6 +202,16 @@ test('analytics: a wallet that never traded, and the old ARB listing\'s fills ar
   assert.ok(all.totals.volume < 1e9, 'no 1e6-times-too-large price in the sum');
 });
 
+test('analytics: a bot address gets the empty answer, marked automated, without the scan', async () => {
+  const bot = [...BOTS][0];
+  assert.ok(FILLS.some((f) => f.taker === bot || f.maker === bot), 'the bot has fills');
+  const got = await analytics.compute(bot, analytics.analyticsWindow({ range: 'all' }, NOW), NOW, pool);
+  assert.equal(got.automated, true);
+  assert.equal(got.totals.fills, 0);
+  const person = await analytics.compute(PEOPLE[0], analytics.analyticsWindow({ range: 'all' }, NOW), NOW, pool);
+  assert.equal(person.automated, undefined);
+});
+
 test('analytics: the planner can serve both halves from the (taker, time) and (maker, time) indexes', async () => {
   const client = await pool.connect();
   try {

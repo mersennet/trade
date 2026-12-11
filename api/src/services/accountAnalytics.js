@@ -207,8 +207,22 @@ function analyticsSql() {
      GROUP BY GROUPING SETS ((f.day), (f.market_id), (f.hour))`;
 }
 
+// The trading bots and the vault are not people: their fills run into the
+// millions and nobody opens this page as one of them, so they get the empty
+// answer (marked `automated`) without the scan.
+// The list is short and changes rarely: read whole, kept five minutes.
+const automatedCache = createTtlCache({ ttlMs: 300_000, max: 1 });
+async function isAutomated(addr, db = pool) {
+  const load = async () => new Set((await db.query('SELECT address FROM excluded_addresses')).rows.map((r) => String(r.address).toLowerCase()));
+  const set = db === pool ? await automatedCache.get('all', load) : await load();
+  return set.has(addr);
+}
+
 async function compute(address, window, now = Date.now(), db = pool) {
   const addr = String(address).toLowerCase();
+  if (await isAutomated(addr, db)) {
+    return { ...shapeAnalytics([], { address: addr, range: window.range, since: window.since, now, markets: chain.MARKETS, feesCharged: FEES_CHARGED }), automated: true };
+  }
   const { rows } = await db.query(analyticsSql(), [addr, window.since == null ? '-infinity' : iso(window.since)]);
   return shapeAnalytics(rows, { address: addr, range: window.range, since: window.since, now, markets: chain.MARKETS, feesCharged: FEES_CHARGED });
 }
