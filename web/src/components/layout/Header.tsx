@@ -10,6 +10,7 @@ import { useStore } from '@/stores/useStore';
 import { useLocale, useTranslation, type Locale } from '@/i18n';
 import { useDismissable } from '@/hooks/useDismissable';
 import { isPreviewRoute } from '@/config/previewRoutes';
+import { isHiddenRoute } from '@/config/hiddenRoutes';
 
 // The switcher is hidden until a locale is fully translated: with ~20 of
 // ~900 strings covered, switching produced a mixed-language UI. The i18n
@@ -42,7 +43,7 @@ const PAGE_TITLE_KEYS: Record<string, { key: string; fallback: string }> = {
   '/api': { key: 'nav.api', fallback: 'API' },
   '/spot': { key: 'nav.spot', fallback: 'Spot' },
   '/options': { key: 'nav.options', fallback: 'Options' },
-  '/whales': { key: 'nav.whales', fallback: 'Whales' },
+  '/whales': { key: 'nav.largeTrades', fallback: 'Large trades' },
   '/ai-agents': { key: 'nav.aiAgents', fallback: 'AI Agents' },
   '/otc': { key: 'nav.otc', fallback: 'OTC' },
   '/create-market': { key: 'nav.createMarket', fallback: 'List Market' },
@@ -60,7 +61,8 @@ export default function Header() {
   const { t } = useTranslation();
   const locale = useLocale((s) => s.locale);
   const setLocale = useLocale((s) => s.setLocale);
-  const entry = PAGE_TITLE_KEYS[pathname];
+  // A hidden path (config/hiddenRoutes.ts) shows the not-found page: no feature name in the bar.
+  const entry = isHiddenRoute(pathname) ? undefined : PAGE_TITLE_KEYS[pathname];
   const marketSymbol = useStore((s) => s.market.symbol);
   // On the terminal itself the path segment is the active market
   // ("TRADE / MRSN-USD"), not the redundant "TRADE / TRADE".
