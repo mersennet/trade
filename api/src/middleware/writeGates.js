@@ -9,11 +9,15 @@
  * (keys unlock nothing yet). Keeping them answering 200 let anyone create
  * rows in someone else's name.
  *
- * `previewWrites` — roadmap previews (governance, market listing,
- * competitions, whale alerts, OTC, options, spot, pre-launch, bridge, AI
- * agents, paper trading) are reachable behind the Preview banner. Their
- * writes are unsigned and simulated; on the public testnet they answer 410
- * unless PREVIEW_WRITES=1 (a staging box that wants the demos interactive).
+ * `previewWrites` — the roadmap previews that are still reachable (market
+ * listing behind the Preview banner; the pre-launch and bridge routes, which
+ * have no page). Their writes are unsigned and simulated; on the public
+ * testnet they answer 410 unless PREVIEW_WRITES=1 (a staging box that wants
+ * the demos interactive).
+ *
+ * Features that are hidden altogether (spot, options, OTC, agents, paper
+ * trading, the funding comparison, governance) answer 410 on every method:
+ * see hiddenFeatures.js.
  */
 function retired(reason) {
   return (_req, res) => res.status(410).json({ error: reason, code: 'RETIRED' });
