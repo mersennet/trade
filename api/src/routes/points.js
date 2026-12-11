@@ -1,48 +1,28 @@
 const { Router } = require('express');
 const pool = require('../db/pool');
-const chain = require('../services/chain');
+const sprint = require('../services/sprint');
 const { sendError } = require('../middleware/httpError');
 
 const router = Router();
 
 /**
- * GET /api/v1/points/sprint — the weekly sprint: current standings (this
- * week's traded volume on both sides of each fill, Monday 00:00 UTC to now, real traders only), prizes,
- * time to the next award, and the last week's winners.
+ * GET /api/v1/points/sprint: the weekly sprint in short (the leaderboard's
+ * block and the terminal's standing line): the top ten of the running week
+ * (this week's traded volume on both sides of each fill, Monday 00:00 UTC to
+ * now, real traders only), prizes, time to the next award, and the last
+ * week's winners. Full standings, the viewer's place and every past week:
+ * GET /api/v1/competitions/sprint (services/sprint.js).
  */
 router.get('/sprint', async (req, res) => {
   try {
-    const now = new Date();
-    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7)); // this week's Monday 00:00 UTC
-    const end = new Date(start.getTime() + 7 * 86_400_000);
-    const [standings, last] = await Promise.all([
-      pool.query(
-        `SELECT address, SUM(volume)::float8 AS volume, COUNT(*)::int AS trades
-           FROM (
-             SELECT LOWER(taker) AS address, price * size / ${chain.priceScaleSql('market_id')} AS volume
-               FROM trades WHERE taker IS NOT NULL AND block_timestamp >= $1
-             UNION ALL
-             SELECT LOWER(maker) AS address, price * size / ${chain.priceScaleSql('market_id')} AS volume
-               FROM trades WHERE maker IS NOT NULL AND block_timestamp >= $1
-           ) sides
-          WHERE address NOT LIKE '0x00000000000000000000000000000000000000%'
-            AND address NOT IN (SELECT address FROM excluded_addresses)
-          GROUP BY address ORDER BY volume DESC LIMIT 10`,
-        [start.toISOString()]
-      ).catch(() => ({ rows: [] })),
-      // The latest awarded week; a winner whose points were forfeited is left out.
-      pool.query(`SELECT week_start, address, rank, volume::float8 AS volume, points::float8 AS points FROM weekly_sprint_awards
-                   WHERE week_start = (SELECT MAX(week_start) FROM weekly_sprint_awards WHERE address <> 'none')
-                     AND address <> 'none' AND address NOT IN (SELECT address FROM excluded_addresses)
-                   ORDER BY rank ASC`).catch(() => ({ rows: [] })),
-    ]);
+    const { start, end } = sprint.weekBounds();
+    const [standings, last] = await Promise.all([sprint.weekStandings(), sprint.lastWinners()]);
     res.json({
       weekStart: start.toISOString(),
       awardAt: end.toISOString(),
-      prizes: [3000, 2000, 1000],
-      standings: standings.rows.map((r, i) => ({ rank: i + 1, address: r.address, volume: Number(r.volume), trades: r.trades })),
-      lastWinners: last.rows,
+      prizes: sprint.PRIZES,
+      standings: standings.slice(0, 10),
+      lastWinners: last,
     });
   } catch (e) {
     sendError(res, e, 'points');
