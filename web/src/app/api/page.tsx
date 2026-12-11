@@ -89,10 +89,12 @@ const provider = new ethers.JsonRpcProvider(RPC_URL);
 const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, provider);
 const clob = new ethers.Contract(CLOB_PRECOMPILE, CLOB_ABI, wallet);
 
-// Buy 1 unit at price 65000 on market 1. tif: 0 = Gtc, 1 = Ioc, 2 = Fok.
-// Prices/sizes are plain integer chain units (no decimal scaling).
+// Bid for 1 BTC at 65,000 USD on market 2 (BTC). tif: 0 = Gtc, 1 = Ioc, 2 = Fok.
+// Sizes are whole units. A price is a whole number of USD times the market's
+// priceScale (GET /protocol lists it per market: 1 for BTC, 100 for MRSN, so
+// 115.25 USD per MRSN is sent as 11525).
 // Explicit gasLimit: eth_estimateGas reverts for accounts without collateral.
-const tx = await clob.placeOrder(1, true, 65000, 1, 0, { gasLimit: 300_000 });
+const tx = await clob.placeOrder(2, true, 65000, 1, 0, { gasLimit: 300_000 });
 await tx.wait();
 
 // Market data: plain REST reads (no signing)
