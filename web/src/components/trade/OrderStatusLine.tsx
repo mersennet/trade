@@ -70,6 +70,29 @@ async function revertReason(hash: string, block: number): Promise<string | null>
   }
 }
 
+/**
+ * What an order did, read from the order events of its block. Null when the
+ * block or the order's event cannot be read (three tries, 400 ms apart: the
+ * block is served as soon as its receipt is). Also used after a position close,
+ * to name the price it filled at.
+ */
+export async function readOrderOutcome(
+  block: number,
+  order: { owner: string; marketId: number; isBuy: boolean; price: string; size: string },
+  stopped: () => boolean = () => false,
+): Promise<Outcome | null> {
+  const priceScale = await getPriceScale(order.marketId).catch(() => 1);
+  for (let i = 0; i < 3 && !stopped(); i++) {
+    if (i > 0) await sleep(400);
+    try {
+      const b = await rpc<RpcBlock | null>('eth_getBlockByNumber', ['0x' + block.toString(16), false]);
+      const outcome = outcomeFromEvents(b?.domainEvents, { ...order, priceScale });
+      if (outcome) return outcome;
+    } catch { /* try again */ }
+  }
+  return null;
+}
+
 /** What the form tells the line about one order. */
 export interface OrderTracker {
   /** The chain accepted the transaction (placeOrderOnChain's `onSent`). */
@@ -118,18 +141,9 @@ export function useOrderStatus(): { status: OrderStatus | null; begin: (o: Order
         if (reason) emit({ type: 'outcome', id, outcome: { kind: 'reverted', reason } });
         return;
       }
-      let outcome: Outcome | null = null;
-      if (block != null) {
-        const priceScale = await getPriceScale(o.marketId).catch(() => 1);
-        // The block is served as soon as its receipt is; two more tries cover a node that is a moment behind.
-        for (let i = 0; i < 3 && !outcome && !stopped; i++) {
-          if (i > 0) await sleep(400);
-          try {
-            const b = await rpc<RpcBlock | null>('eth_getBlockByNumber', ['0x' + block.toString(16), false]);
-            outcome = outcomeFromEvents(b?.domainEvents, { owner: o.owner, marketId: o.marketId, isBuy: o.isBuy, price: order.price, size: order.size, priceScale });
-          } catch { /* try again */ }
-        }
-      }
+      const outcome = block != null
+        ? await readOrderOutcome(block, { owner: o.owner, marketId: o.marketId, isBuy: o.isBuy, price: order.price, size: order.size }, () => stopped)
+        : null;
       emit({ type: 'outcome', id, outcome: outcome || { kind: 'confirmed' } });
     };
 

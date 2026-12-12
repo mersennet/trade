@@ -6,6 +6,7 @@ import { api, type Trade, type Order } from '@/lib/api';
 import { formatPrice, formatNumber, cn } from '@/lib/utils';
 import { useToast } from '@/components/shared/Toast';
 import EmptyState, { SkeletonRows } from '@/components/shared/EmptyState';
+import { closeResult, SHARE_MIN_PNL } from './closeResult';
 import { playSound } from '@/lib/sounds';
 import { startPoll } from '@/lib/poll';
 import { useStore as useAppStore } from '@/stores/useStore';
@@ -48,11 +49,13 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
 
   // Share after a good close. A closing order that was signed and mined is
   // watched until the position is seen smaller or gone; if the part that
-  // closed was in profit, one line offers the share card. The figure is the
-  // position's PnL as last shown before the fill, scaled to the part closed.
+  // closed was in profit, one line offers the share card. The figure is what
+  // the closing order made: its fill price (read from its block) against the
+  // entry, for the size closed (closeResult.ts). Only when the fill cannot be
+  // read is it the PnL last shown, scaled to the part closed.
   // A loss, a refusal in the wallet or an order that did not fill: no line.
   type CardFacts = { symbol: string; isLong: boolean; leverage?: number; entry: number; mark: number; pnl: number };
-  const [watchedCloses, setWatchedCloses] = useState<(CardFacts & { marketId: number; sizeBefore: number; id: number })[]>([]);
+  const [watchedCloses, setWatchedCloses] = useState<(CardFacts & { marketId: number; sizeBefore: number; id: number; fill: { price: number; size: number } | null })[]>([]);
   const [closedWin, setClosedWin] = useState<CardFacts | null>(null);
   const [seenPositions, setSeenPositions] = useState(positions);
   if (seenPositions !== positions) {
@@ -68,8 +71,8 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
           still.push({ ...w, pnl: now.unrealizedPnl ?? w.pnl, mark: now.markPrice || w.mark });
           continue;
         }
-        const pnl = w.pnl * ((w.sizeBefore - sizeNow) / w.sizeBefore);
-        if (pnl >= 0.005) win = { symbol: w.symbol, isLong: w.isLong, leverage: w.leverage, entry: w.entry, mark: w.mark, pnl };
+        const made = closeResult(w, sizeNow);
+        if (made && made.pnl >= SHARE_MIN_PNL) win = { symbol: w.symbol, isLong: w.isLong, leverage: w.leverage, entry: w.entry, mark: made.exit, pnl: made.pnl };
       }
       setWatchedCloses(still);
       if (win) setClosedWin(win);
@@ -292,7 +295,7 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
         useAppStore.getState().slippage || 1,
         mark,
       );
-      await placeOrderOnChain(provider, {
+      const sent = await placeOrderOnChain(provider, {
         marketId: pos.marketId,
         isBuy: side === 'Buy',
         priceUsd: priceForClose,
@@ -309,9 +312,17 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
       if (fullSize > 0) {
         const id = Date.now();
         const entry = Number(pos.entryPrice);
+        // What the order filled at, from its block (the order is mined by now): the
+        // offer then names the real result, not the figure at the mark price.
+        let fill: { price: number; size: number } | null = null;
+        if (sent.blockNumber != null) {
+          const { readOrderOutcome } = await import('./OrderStatusLine');
+          const o = await readOrderOutcome(sent.blockNumber, { owner: address, marketId: pos.marketId, isBuy: side === 'Buy', price: sent.price, size: sent.size }).catch(() => null);
+          if (o && (o.kind === 'filled' || o.kind === 'partial') && o.avgPrice) fill = { price: o.avgPrice, size: o.filled };
+        }
         setWatchedCloses((list) => [
           ...list.filter((w) => w.marketId !== pos.marketId),
-          { id, marketId: pos.marketId, sizeBefore: fullSize, symbol: pos.symbol, isLong: Number(pos.size) > 0, leverage: pos.leverage, entry, mark: pos.markPrice || mark || entry, pnl: pos.unrealizedPnl || 0 },
+          { id, marketId: pos.marketId, sizeBefore: fullSize, symbol: pos.symbol, isLong: Number(pos.size) > 0, leverage: pos.leverage, entry, mark: pos.markPrice || mark || entry, pnl: pos.unrealizedPnl || 0, fill },
         ]);
         // An order that never fills (the book moved away) is forgotten.
         setTimeout(() => setWatchedCloses((list) => list.filter((w) => w.id !== id)), 90_000);
