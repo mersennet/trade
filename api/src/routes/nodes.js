@@ -16,9 +16,8 @@ const { createHash } = require('node:crypto');
 const { ethers } = require('ethers');
 const pool = require('../db/pool');
 const { whoami } = require('../services/nodeProbe');
-const { freezeHeight, createSeason1Freeze } = require('../services/points/season1Freeze');
 // Season 1 freeze: past the block the reset notice names, node days earn nothing.
-const season1 = createSeason1Freeze({ height: freezeHeight(), getHead: () => require('../services/chain').getBlockNumber() });
+const season1 = require('../services/points/season1Freeze').season1();
 const { sendError } = require('../middleware/httpError');
 const { keyGenerator } = require('../middleware/rateLimit');
 

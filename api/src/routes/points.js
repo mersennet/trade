@@ -16,8 +16,10 @@ const router = Router();
 router.get('/sprint', async (req, res) => {
   try {
     const { start, end } = sprint.weekBounds();
-    const [standings, last] = await Promise.all([sprint.weekStandings(), sprint.lastWinners()]);
+    const [standings, last, seasonEnded] = await Promise.all([sprint.weekStandings(), sprint.lastWinners(), require('../services/points/season1Freeze').seasonEnded()]);
     res.json({
+      // Set once the chain is past the Season 1 freeze block: the week shown is not awarded.
+      seasonEnded,
       weekStart: start.toISOString(),
       awardAt: end.toISOString(),
       prizes: sprint.PRIZES,

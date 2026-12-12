@@ -93,6 +93,8 @@ export default function SprintStanding() {
     let alive = true;
     const load = async () => {
       const sprint = await api.getSprint();
+      // After the Season 1 freeze the week is not awarded: no standing line.
+      if (sprint.seasonEnded) { if (alive) setResult(null); return; }
       // The API's own week: around the reset its clock decides, not this one.
       const apiWeek = sprint.weekStart.slice(0, 10);
       let own: { volume: number; atLeast: boolean } | null = null;

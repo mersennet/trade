@@ -42,4 +42,16 @@ function createSeason1Freeze({ height, getHead }) {
   };
 }
 
-module.exports = { freezeHeight, createSeason1Freeze };
+/** The running api's own reading (the chain head through services/chain). */
+let shared = null;
+function season1() {
+  if (!shared) shared = createSeason1Freeze({ height: freezeHeight(), getHead: () => require('../chain').getBlockNumber() });
+  return shared;
+}
+/** `{ height }` once Season 1 has ended (the chain is past the freeze block), else null: what pages show instead of a running sprint. */
+async function seasonEnded() {
+  const s = season1();
+  return s.height && (await s.frozen()) ? { height: s.height } : null;
+}
+
+module.exports = { freezeHeight, createSeason1Freeze, season1, seasonEnded };

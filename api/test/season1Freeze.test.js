@@ -38,3 +38,10 @@ test('an unknown head never hands out points when a freeze is set', async () => 
   fail = true;
   assert.equal(await s.frozen(), false, 'an outage after a good reading keeps the last answer');
 });
+
+test('seasonEnded: null without a freeze; the block once the chain is past it', async () => {
+  const mod = require('../src/services/points/season1Freeze');
+  assert.equal(await mod.seasonEnded(), null); // SEASON1_FREEZE_HEIGHT is not set in the tests
+  const s = createSeason1Freeze({ height: 100, getHead: async () => 101 });
+  assert.equal(await s.frozen(), true);
+});

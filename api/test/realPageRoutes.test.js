@@ -142,6 +142,7 @@ test('joining and the seeded competitions\' detail route are gone', async () => 
 test('/points/sprint keeps its shape: the top ten, the prizes, last week\'s winners', async () => {
   const r = await get('/api/v1/points/sprint');
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.json).sort(), ['awardAt', 'lastWinners', 'prizes', 'standings', 'weekStart']);
+  assert.deepEqual(Object.keys(r.json).sort(), ['awardAt', 'lastWinners', 'prizes', 'seasonEnded', 'standings', 'weekStart']);
+  assert.equal(r.json.seasonEnded, null, 'no Season 1 freeze is set: the season is on');
   assert.deepEqual(r.json.prizes, [3000, 2000, 1000]);
 });

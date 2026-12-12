@@ -23,7 +23,9 @@ router.get('/sprint', async (req, res) => {
     const address = req.query.address;
     if (address != null && address !== '' && !ETH_ADDR_RE.test(String(address))) return res.status(400).json({ error: 'Invalid address' });
     res.set('Cache-Control', 'public, max-age=15');
-    res.json(await sprint.overview(address ? String(address) : null));
+    const [overview, seasonEnded] = await Promise.all([sprint.overview(address ? String(address) : null), require('../services/points/season1Freeze').seasonEnded()]);
+    // seasonEnded is set once the chain is past the Season 1 freeze block: the running week is not awarded.
+    res.json({ ...overview, seasonEnded });
   } catch (e) {
     sendError(res, e, 'competitions');
   }

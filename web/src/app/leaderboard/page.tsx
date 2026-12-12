@@ -1,4 +1,5 @@
 'use client';
+import Season1Ended from '@/components/points/Season1Ended';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, type LeaderboardEntry, type PointsEntry, type SprintStatus } from '@/lib/api';
@@ -107,7 +108,8 @@ export default function LeaderboardPage() {
       {!sprintSettled && (
         <div aria-hidden className="bg-surface border border-border rounded-xl min-h-[292px] md:min-h-[200px] lg:min-h-[104px]" />
       )}
-      {sprint && (
+      {sprint?.seasonEnded && <Season1Ended ended={sprint.seasonEnded} sprint />}
+      {sprint && !sprint.seasonEnded && (
         <div className="bg-surface border border-border rounded-xl px-4 py-3 flex flex-wrap items-start gap-4" data-testid="weekly-sprint">
           <div className="min-w-[220px]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-primary">Weekly sprint</p>

@@ -1,4 +1,5 @@
 'use client';
+import Season1Ended from '@/components/points/Season1Ended';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useWallet } from '@/hooks/useWallet';
@@ -86,8 +87,11 @@ export default function CompetitionsPage() {
     <div className="page-shell space-y-5">
       <header>
         <h1 className="page-title">Competitions</h1>
-        <p className="page-sub">One competition is running: the weekly sprint. Every wallet that trades is in, there is nothing to join.</p>
+        <p className="page-sub">{s?.seasonEnded
+          ? 'The weekly sprint ran through Season 1. Its past weeks and winners stay here.'
+          : 'One competition is running: the weekly sprint. Every wallet that trades is in, there is nothing to join.'}</p>
       </header>
+      {s?.seasonEnded && <Season1Ended ended={s.seasonEnded} sprint />}
 
       {!state ? (
         <div aria-hidden className="bg-surface border border-border rounded-xl h-[150px] animate-pulse" />
@@ -109,9 +113,19 @@ export default function CompetitionsPage() {
                 </p>
               </div>
               <div className="text-left sm:text-right shrink-0">
-                <p className="text-xs text-dim">Time left</p>
-                <p className="text-xl font-mono font-semibold text-foreground" data-testid="sprint-time-left">{now == null ? '-' : timeLeft(s.awardAt, now)}</p>
-                <p className="text-xs text-dim">ends {formatUtcShort(s.awardAt)} UTC</p>
+                {s.seasonEnded ? (
+                  <>
+                    <p className="text-xs text-dim">This week</p>
+                    <p className="text-xl font-semibold text-foreground" data-testid="sprint-time-left">No prizes</p>
+                    <p className="text-xs text-dim">the season has ended</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs text-dim">Time left</p>
+                    <p className="text-xl font-mono font-semibold text-foreground" data-testid="sprint-time-left">{now == null ? '-' : timeLeft(s.awardAt, now)}</p>
+                    <p className="text-xs text-dim">ends {formatUtcShort(s.awardAt)} UTC</p>
+                  </>
+                )}
               </div>
             </div>
             <dl className="grid grid-cols-3 gap-3 mt-4" data-testid="sprint-prizes">

@@ -1,4 +1,5 @@
 'use client';
+import Season1Ended, { type SeasonEnded } from '@/components/points/Season1Ended';
 import Link from 'next/link';
 import { useStore } from '@/stores/useStore';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -33,11 +34,14 @@ export default function PointsPage() {
   // Wallets with points this season (the board lists the first 100 of them).
   const [ranked, setRanked] = useState<number | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // Set once the chain is past the Season 1 freeze block (the sprint answer carries it).
+  const [ended, setEnded] = useState<SeasonEnded | null>(null);
 
   useEffect(() => {
     if (address) {
       api.getPoints(address).then((p) => { setPoints(p); setPointsFailed(false); }).catch(() => setPointsFailed(true));
     }
+    api.getSprint().then((sp) => setEnded(sp.seasonEnded ?? null)).catch(() => {});
     api.getPointsLeaderboard().then((r) => {
       setLeaderboard(r.leaderboard);
       const n = (r as { total?: number | null }).total;
@@ -81,10 +85,13 @@ export default function PointsPage() {
       <header>
         <div className="flex items-center gap-2 flex-wrap">
           <h1 className="page-title">Points & Rewards</h1>
-          <span className="px-1.5 py-0.5 bg-primary/10 text-primary rounded text-[9px] font-semibold uppercase tracking-wider">Season 1 · Live</span>
+          <span className="px-1.5 py-0.5 bg-primary/10 text-primary rounded text-[9px] font-semibold uppercase tracking-wider">{ended ? 'Season 1 · Ended' : 'Season 1 · Live'}</span>
         </div>
-        <p className="page-sub">Earn points by trading, running a verified node, providing liquidity in the maker vault, referring traders and winning the weekly sprint</p>
+        <p className="page-sub">{ended
+          ? 'Season 1 counted trading, verified nodes, liquidity in the maker vault, referrals and the weekly sprint. These are the final figures.'
+          : 'Earn points by trading, running a verified node, providing liquidity in the maker vault, referring traders and winning the weekly sprint'}</p>
       </header>
+      {ended && <Season1Ended ended={ended} />}
 
       {isConnected ? (
         <>
