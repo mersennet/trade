@@ -52,6 +52,9 @@ services:
       # Report user-order fills to the indexer (the node emits no WS trade event
       # for submitOrder RPC fills) so trades/volume/charts populate.
       INDEXER_REPORT_URL: http://indexer:4010/trades
+      # Season 1 freeze block (the reset notice names it): past it no node day
+      # earns points. Unset = no freeze. The indexer takes the same value.
+      SEASON1_FREEZE_HEIGHT: ${SEASON1_FREEZE_HEIGHT:-}
       REPORT_SECRET: ${REPORT_SECRET:?REPORT_SECRET must be set in .env}
     ports:
       - "127.0.0.1:4005:4005"
@@ -81,6 +84,9 @@ services:
       # blocks). blocks: trades read from the blocks, undone on a branch switch
       # (indexer/blocks.js; the first start re-reads the last 600 blocks).
       TRADE_SOURCE: ${TRADE_SOURCE:-push}
+      # Season 1 freeze block: trades after it earn no points, no later sprint
+      # week or vault day counts, the points history is kept (season1Freeze.js).
+      SEASON1_FREEZE_HEIGHT: ${SEASON1_FREEZE_HEIGHT:-}
     depends_on:
       postgres:
         condition: service_healthy

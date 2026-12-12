@@ -3,6 +3,7 @@ try { require('dotenv').config({ path: require('path').join(__dirname, '.env'), 
 const { Pool } = require('pg');
 const http = require('http');
 const WebSocket = require('ws');
+const season1Freeze = require('./season1Freeze');
 
 const RPC_URL = process.env.RPC_URL || 'https://rpc.mersennet.com';
 const WS_URL = process.env.WS_URL || 'wss://rpc.mersennet.com';
@@ -765,8 +766,19 @@ const POINTS_ZERO_MARKETS = (process.env.POINTS_ZERO_MARKETS ?? '5')
  *  POINTS_ZERO_MARKETS placeholder. */
 function countedTradeSql(zeroParam) {
   return `NOT EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))`;
+     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))${season1Freeze.tradeFilterSql(SEASON1_FREEZE_HEIGHT)}`;
 }
+// The Season 1 freeze (season1Freeze.js): from the block the reset notice
+// names, nothing earns Season 1 points. 0 = no freeze planned.
+const SEASON1_FREEZE_HEIGHT = season1Freeze.freezeHeight();
+const freeze = season1Freeze.createFreeze({
+  height: SEASON1_FREEZE_HEIGHT,
+  blockTimeMs: async (height) => {
+    const b = await rpc('eth_getBlockByNumber', ['0x' + height.toString(16), false]);
+    return b && b.timestamp ? Number(BigInt(b.timestamp)) * 1000 : null;
+  },
+});
+let freezeLogged = false;
 function pointsTier(total) {
   if (total >= 1_000_000) return 'Diamond';
   if (total >= 100_000) return 'Platinum';
@@ -890,7 +902,17 @@ async function awardPoints() {
     if (updated > 0) console.log(`[points] awarded trading points to ${updated} trader(s)`);
     // Bound the history table — it gets one row per active trader per run.
     // Balances live in points_balance; 30 days of event history is plenty.
-    await pool.query(`DELETE FROM points WHERE created_at < NOW() - interval '30 days'`).catch(() => {});
+    // Only the rows written every run: a bug bounty or a sprint prize is
+    // written once and is the only record of why it was given (the Season 2
+    // starting bonus reads the bounty rows). After the freeze nothing is
+    // pruned: what is there is the season's record.
+    const frozenAt = await freeze.at();
+    if (frozenAt == null) {
+      await pool.query(`DELETE FROM points WHERE created_at < NOW() - interval '30 days' AND point_type IN ('trading', 'referral', 'node')`).catch(() => {});
+    } else if (!freezeLogged) {
+      freezeLogged = true;
+      console.log(`[points] Season 1 is frozen at block ${SEASON1_FREEZE_HEIGHT} (${new Date(frozenAt).toISOString()}): later trades, sprint weeks, vault days and node days earn nothing`);
+    }
 
     await awardReferralPoints(season);
     await awardWeeklySprint(season);
@@ -1008,6 +1030,8 @@ async function awardWeeklySprint(season) {
   try {
     const weekStart = lastCompletedWeekStartUtc();
     const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
+    // A week that ends after the Season 1 freeze is not awarded.
+    if (!season1Freeze.sprintWeekCounts(weekEnd.getTime(), await freeze.at())) return;
     const iso = weekStart.toISOString().slice(0, 10);
     const done = await pool.query(`SELECT 1 FROM weekly_sprint_awards WHERE week_start = $1 LIMIT 1`, [iso]);
     if (done.rowCount > 0) return;
@@ -1426,8 +1450,10 @@ async function awardLpPoints(navH, totalShares) {
   if (totalShares <= 0 || navH <= 0) { await pool.query('UPDATE vault_index_state SET lp_points_at = NOW() WHERE id = 1'); return; }
   const st = await pool.query('SELECT lp_points_at FROM vault_index_state WHERE id = 1');
   const last = st.rows[0]?.lp_points_at ? new Date(st.rows[0].lp_points_at).getTime() : Date.now();
-  const days = Math.max(0, (Date.now() - last) / 86_400_000);
-  await pool.query('UPDATE vault_index_state SET lp_points_at = NOW() WHERE id = 1');
+  // Time in the vault counts up to now, or up to the Season 1 freeze if that came first.
+  const end = season1Freeze.accrualEndMs(Date.now(), await freeze.at());
+  const days = Math.max(0, (end - last) / 86_400_000);
+  await pool.query('UPDATE vault_index_state SET lp_points_at = GREATEST(COALESCE(lp_points_at, to_timestamp($1 / 1000.0)), to_timestamp($1 / 1000.0)) WHERE id = 1', [end]);
   if (days <= 0) return;
   const pricePerShare = navH / totalShares;
   // The network's own wallets (the protocol seed is the maker's) earn no LP points.
@@ -1531,5 +1557,6 @@ if (require.main === module) {
   module.exports = {
     pool, blockIngestor, blockCycle, startTradeReportServer, processEvents, indexVault,
     aggregateCandles, ensurePriceScaleSchema, ensureVaultSchema, forgetBlockHashes, TRADE_SOURCE,
+    awardPoints, awardLpPoints, ensurePointsSchema,
   };
 }

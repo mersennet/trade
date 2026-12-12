@@ -16,6 +16,9 @@ const { createHash } = require('node:crypto');
 const { ethers } = require('ethers');
 const pool = require('../db/pool');
 const { whoami } = require('../services/nodeProbe');
+const { freezeHeight, createSeason1Freeze } = require('../services/points/season1Freeze');
+// Season 1 freeze: past the block the reset notice names, node days earn nothing.
+const season1 = createSeason1Freeze({ height: freezeHeight(), getHead: () => require('../services/chain').getBlockNumber() });
 const { sendError } = require('../middleware/httpError');
 const { keyGenerator } = require('../middleware/rateLimit');
 
@@ -324,6 +327,8 @@ async function recheckAll() {
 
 async function awardDailyPoints() {
   try {
+    // After the Season 1 freeze block no node day earns points.
+    if (await season1.frozen()) return;
     // One award per operator per UTC day, only if at least one node is active.
     const ops = await pool.query(
       `SELECT operator, MIN(identity) AS identity FROM verified_nodes
