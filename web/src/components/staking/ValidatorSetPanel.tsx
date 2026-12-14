@@ -281,6 +281,14 @@ export default function ValidatorSetPanel({ ownNodesSlot }: { ownNodesSlot?: HTM
                 <button disabled={!!busy} onClick={() => { if (confirm('Leave the validator set at the next epoch? Your self-stake unbonds afterwards.')) act('exit', () => unregisterValidator(provider, v.identity), 'Exit scheduled for the next epoch'); }} aria-label={`Unregister ${nameOf(v.identity)}`} className="text-[10px] font-semibold uppercase tracking-wider text-down hover:underline">Unregister</button>
               )}
             </div>
+            {/* How the self-stake comes back: the question operators ask first. */}
+            <p className="px-4 pb-2.5 text-[11px] text-dim" data-testid="self-stake-exit-note">
+              {v.genesis
+                ? 'A genesis validator cannot unregister, so its self-stake stays bonded.'
+                : v.exiting
+                  ? `This node is leaving the set. Its self-stake unbonds over ~${view ? Math.round(view.params.unbondingBlocks * 2 / 3600) : 4} h; then take it out with Withdraw, next to the Unbonding figure at the top of this page.`
+                  : `To take your self-stake back: Unregister. The node leaves the set at the next epoch and the whole self-stake unbonds over ~${view ? Math.round(view.params.unbondingBlocks * 2 / 3600) : 4} h; then Withdraw (next to the Unbonding figure at the top of this page). A self-stake cannot be lowered in part: to bond less, unregister, withdraw and register again.`}
+            </p>
           </div>
         );
       })}
