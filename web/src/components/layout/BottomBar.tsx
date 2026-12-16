@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { EXPLORER_ORIGIN, faucetUrl } from '@/lib/links';
 
 const ITEMS = [
   {
@@ -58,10 +59,10 @@ const ITEMS = [
 ];
 
 // Destinations reachable only through the "More" sheet on mobile, under the
-// same three headings as the desktop sidebar (Trade, Earn, More) and in the
-// same order, minus the four that sit in the bar itself. Scoped to live
+// same four headings as the desktop sidebar (Trade, Earn, Explorer, More) and in
+// the same order, minus the four that sit in the bar itself. Scoped to live
 // features so mobile users aren't shown a wall of empty roadmap screens.
-const MORE_GROUPS: { id: string; label: string; links: { href: string; label: string; tKey?: string }[] }[] = [
+const MORE_GROUPS: { id: string; label: string; links: { href: string; label: string; tKey?: string; newTab?: boolean }[] }[] = [
   {
     id: 'trade',
     label: 'Trade',
@@ -82,6 +83,23 @@ const MORE_GROUPS: { id: string; label: string; links: { href: string; label: st
     ],
   },
   {
+    id: 'explorer',
+    label: 'Explorer',
+    links: [
+      { href: `${EXPLORER_ORIGIN}/`, label: 'Overview' },
+      { href: `${EXPLORER_ORIGIN}/blocks`, label: 'Blocks' },
+      { href: `${EXPLORER_ORIGIN}/txs`, label: 'Transactions' },
+      { href: `${EXPLORER_ORIGIN}/accounts`, label: 'Accounts' },
+      { href: `${EXPLORER_ORIGIN}/validators`, label: 'Validators' },
+      { href: `${EXPLORER_ORIGIN}/clob`, label: 'Order books' },
+      { href: `${EXPLORER_ORIGIN}/network`, label: 'Network' },
+      { href: `${EXPLORER_ORIGIN}/tokenomics`, label: 'Tokenomics' },
+      { href: `${EXPLORER_ORIGIN}/upgrades`, label: 'Upgrades' },
+      { href: `${EXPLORER_ORIGIN}/privacy`, label: 'Privacy hub' },
+      { href: `${EXPLORER_ORIGIN}/verify`, label: 'Verifiable chain' },
+    ],
+  },
+  {
     id: 'more',
     label: 'More',
     links: [
@@ -89,6 +107,9 @@ const MORE_GROUPS: { id: string; label: string; links: { href: string; label: st
       { href: '/whales', label: 'Large trades' },
       { href: '/feedback', label: 'Feedback' },
       { href: '/api', label: 'API', tKey: 'nav.api' },
+      { href: faucetUrl(), label: 'Faucet', newTab: true },
+      { href: 'https://docs.mersennet.com', label: 'Docs', newTab: true },
+      { href: 'https://status.mersennet.com', label: 'Status', newTab: true },
     ],
   },
 ];
@@ -147,6 +168,8 @@ export default function BottomBar() {
                         <Link
                           key={l.href}
                           href={l.href}
+                          target={l.newTab ? '_blank' : undefined}
+                          rel={l.newTab ? 'noopener' : undefined}
                           onClick={() => setMoreOpen(false)}
                           aria-current={active ? 'page' : undefined}
                           className={cn(

@@ -4,6 +4,8 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { EXPLORER_ORIGIN, faucetUrl } from '@/lib/links';
+import { useMenuFold } from '@/lib/menuFold';
 
 function Icon({ d, size = 16 }: { d: string; size?: number }) {
   return (
@@ -19,10 +21,24 @@ function Icon({ d, size = 16 }: { d: string; size?: number }) {
 // not linked here: surfacing a dozen empty "coming soon" screens made the
 // flagship feel unfinished.
 //
-// Fifteen links under three small headings. The DOM order is the reading and
-// the keyboard order: Trade, Earn, More, each top to bottom.
-interface NavItem { href: string; label: string; tKey?: string; icon: React.ReactNode }
-const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
+// ONE MENU ON EVERY SITE (Dec 2026, a community admin: "two different menus is
+// very confusing"). The terminal and the explorer show the same groups, links,
+// icons, order and width: Trade, Earn, Explorer, More. The explorer's copy is
+// explorer/assets/js/menu.js: change both together. The other site's groups are
+// folded to one line; unfolding one is remembered on both sites (lib/menuFold).
+// The DOM order is the reading and the keyboard order.
+interface NavItem { href: string; label: string; tKey?: string; icon: React.ReactNode; newTab?: boolean }
+interface NavGroup { id: string; label: string; items: NavItem[]; home?: string; icon?: React.ReactNode }
+
+/** Stroke icon from the inner SVG markup the explorer uses for the same link. */
+function Svg({ children }: { children: React.ReactNode }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
+  );
+}
+const SHIELD = 'M12 2 4 6v6c0 5 3.5 8 8 10 4.5-2 8-5 8-10V6l-8-4Z';
+
+const NAV_GROUPS: NavGroup[] = [
   {
     id: 'trade',
     label: 'Trade',
@@ -87,6 +103,25 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     ],
   },
   {
+    id: 'explorer',
+    label: 'Explorer',
+    home: `${EXPLORER_ORIGIN}/`,
+    icon: <Svg><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></Svg>,
+    items: [
+      { href: `${EXPLORER_ORIGIN}/`, label: 'Overview', icon: <Svg><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/blocks`, label: 'Blocks', icon: <Svg><path d="M12 2 3 7l9 5 9-5-9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 17 9 5 9-5" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/txs`, label: 'Transactions', icon: <Svg><path d="M7 7h11l-3-3" /><path d="M17 17H6l3 3" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/accounts`, label: 'Accounts', icon: <Svg><circle cx="12" cy="8" r="3.5" /><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/validators`, label: 'Validators', icon: <Svg><path d={SHIELD} /><path d="m9 12 2 2 4-4" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/clob`, label: 'Order books', icon: <Svg><path d="M3 3v18h18" /><rect x="6" y="10" width="3" height="8" /><rect x="11" y="6" width="3" height="12" /><rect x="16" y="13" width="3" height="5" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/network`, label: 'Network', icon: <Svg><circle cx="12" cy="5" r="2.5" /><circle cx="5" cy="19" r="2.5" /><circle cx="19" cy="19" r="2.5" /><path d="M12 7.5 6 16.5M12 7.5l6 9" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/tokenomics`, label: 'Tokenomics', icon: <Svg><ellipse cx="9" cy="6" rx="6" ry="3" /><path d="M3 6v6c0 1.7 2.7 3 6 3s6-1.3 6-3" /><path d="M15 12v6c0 1.7-2.7 3-6 3s-6-1.3-6-3" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/upgrades`, label: 'Upgrades', icon: <Svg><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 13 9 5 9-5" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/privacy`, label: 'Privacy hub', icon: <Svg><path d={SHIELD} /><circle cx="12" cy="11" r="2.4" /><path d="M12 13.4V17" /></Svg> },
+      { href: `${EXPLORER_ORIGIN}/verify`, label: 'Verifiable chain', icon: <Svg><path d="M9 3h6l4 4v14H5V3Z" /><path d="m9 14 2 2 4-4" /></Svg> },
+    ],
+  },
+  {
     id: 'more',
     label: 'More',
     items: [
@@ -110,6 +145,9 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
           <polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" />
         </svg>
       )},
+      { href: faucetUrl(), label: 'Faucet', newTab: true, icon: <Svg><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" /></Svg> },
+      { href: 'https://docs.mersennet.com', label: 'Docs', newTab: true, icon: <Svg><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z" /><path d="M19 19v2H6" /></Svg> },
+      { href: 'https://status.mersennet.com', label: 'Status', newTab: true, icon: <Svg><path d="M3 12h4l2-6 4 12 2-6h6" /></Svg> },
     ],
   },
 ];
@@ -117,6 +155,7 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
 export default function Sidebar() {
   const pathname = usePathname();
   const { t } = useTranslation();
+  const [explorerOpen, toggleExplorer] = useMenuFold('explorer');
   // On the trade screen the menu is an icon rail at every desktop width, so the
   // chart keeps the room. Pointing at it, or reaching it with the keyboard,
   // opens the labelled menu over the page: nothing is pushed aside, and the
@@ -150,6 +189,9 @@ export default function Sidebar() {
       <nav aria-label="Main" className={cn('flex-1 min-h-0 overflow-y-auto flex flex-col pt-1 pb-7', rail ? 'px-1.5 overflow-x-hidden' : 'px-1.5 xl:px-2')}>
         {NAV_GROUPS.map((group, gi) => {
           const last = gi === NAV_GROUPS.length - 1;
+          const foldable = !!group.home;
+          // Folded (and always on the icon rails): one line that opens the explorer.
+          const folded = foldable && (rail || !explorerOpen);
           return (
             <div
               key={group.id}
@@ -160,21 +202,53 @@ export default function Sidebar() {
               <div className={cn(gi > 0 && 'border-t border-border mt-1.5', gi > 0 && !last && !rail && 'xl:border-t-0 xl:mt-0', rail && gi > 0 && 'mb-1.5')}>
                 <p
                   id={`nav-group-${group.id}`}
-                  className={cn('text-[0.75rem] font-medium text-dim select-none', rail ? 'sr-only' : 'sr-only xl:not-sr-only xl:block xl:px-3 xl:pt-3 xl:pb-1')}
+                  className={cn('text-[0.75rem] font-medium text-dim select-none', rail || foldable ? 'sr-only' : 'sr-only xl:not-sr-only xl:block xl:px-3 xl:pt-3 xl:pb-1')}
                 >{group.label}</p>
               </div>
-              {group.items.map((item) => {
+              {foldable && (
+                <div className="flex items-center">
+                  <a
+                    href={group.home}
+                    title={group.label}
+                    aria-label={group.label}
+                    className={cn(
+                      'flex flex-1 min-w-0 items-center gap-2.5 py-1.5 text-[13px] font-medium text-muted hover:text-foreground hover:bg-surface-2 transition-colors duration-200',
+                      // Open, the line becomes a group heading like the others.
+                      !folded && 'xl:text-[0.75rem] xl:leading-[18px] xl:text-dim xl:pt-3 xl:pb-1 xl:hover:bg-transparent',
+                      rail ? 'justify-start pl-[10px] pr-3' : 'justify-center xl:justify-start px-0 xl:px-3',
+                    )}
+                  >
+                    <span className={cn('w-5 flex items-center justify-center shrink-0', !folded && 'xl:hidden')}>{group.icon}</span>
+                    <span className={rail ? cn('whitespace-nowrap', reveal) : 'hidden xl:block truncate'}>{group.label}</span>
+                  </a>
+                  {!rail && (
+                    <button
+                      type="button"
+                      onClick={toggleExplorer}
+                      aria-expanded={explorerOpen}
+                      aria-label={explorerOpen ? 'Fold the explorer links' : 'Show the explorer links'}
+                      className="hidden xl:flex h-8 w-8 items-center justify-center shrink-0 text-dim hover:text-foreground hover:bg-surface-2"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={cn('transition-transform duration-150 motion-reduce:transition-none', explorerOpen && 'rotate-90')}><path d="m9 6 6 6-6 6" /></svg>
+                    </button>
+                  )}
+                </div>
+              )}
+              {!folded && group.items.map((item) => {
                 const active = pathname === item.href;
                 const label = item.tKey ? t(item.tKey, item.label) : item.label;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    title={label}
+                    title={item.newTab ? `${label} (opens in a new tab)` : label}
                     aria-label={label}
+                    target={item.newTab ? '_blank' : undefined}
+                    rel={item.newTab ? 'noopener' : undefined}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex items-center gap-2.5 py-2 text-[13px] font-medium transition-colors duration-200',
+                      'items-center gap-2.5 py-1.5 text-[13px] font-medium transition-colors duration-200',
+                      foldable ? 'hidden xl:flex' : 'flex',
                       rail ? 'justify-start pl-[10px] pr-3' : 'justify-center xl:justify-start px-0 xl:px-3',
                       active
                         ? 'bg-[var(--primary-dim)] text-primary-bright'
