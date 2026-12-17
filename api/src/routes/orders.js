@@ -85,7 +85,7 @@ router.get('/:address/conditional', async (req, res) => {
  */
 function historyRows(rows, openIds) {
   const symbols = {};
-  for (const m of chain.MARKETS || []) symbols[m.id] = m.symbol;
+  for (const m of chain.ALL_MARKETS || []) symbols[m.id] = m.symbol;
   return rows.map((r) => {
     const id = String(r.order_id);
     let status = r.status;

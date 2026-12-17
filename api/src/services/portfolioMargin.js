@@ -20,7 +20,7 @@ async function fetchSpotBalances(address) {
 
 async function fetchPerpPositions(address) {
   const positions = [];
-  for (const market of chain.MARKETS) {
+  for (const market of chain.ALL_MARKETS) {
     try {
       const pos = await chain.getPosition(market.id, address);
       const size = Number(pos.size);

@@ -29,6 +29,7 @@ const MARKETS = [
 ];
 chain.MARKETS.length = 0;
 chain.MARKETS.push(...MARKETS.map(({ usd, ...m }) => m));
+chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, ...chain.MARKETS);
 
 const addr = (n) => `0x${n.toString(16).padStart(40, '0')}`;
 const PEOPLE = Array.from({ length: 12 }, (_, i) => addr(0xa000 + i));

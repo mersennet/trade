@@ -74,7 +74,7 @@ export default function StatsPage() {
       <Section title="Value on the network" sub="Testnet MRSN has no monetary value; these are balances, not dollars.">
         <Tile label="Order-book collateral" value={mrsn(d?.tvl.orderBookCollateralMrsn)} lines={[['funded accounts', n(d?.tvl.orderBookAccounts)]]} hint="native MRSN, plus token collateral at its margin weight" />
         <Tile label="Maker vault" value={mrsn(d?.tvl.makerVaultNavMrsn)} hint="net asset value" />
-        <Tile label="Staked" value={mrsn(d?.tvl.stakedMrsn)} lines={[['delegated', mrsn(v?.delegatedMrsn)]]} />
+        <Tile label="Staked" value={mrsn(d?.tvl.stakedMrsn)} hint="with every registered validator, jailed ones included" lines={[['delegated', mrsn(v?.delegatedMrsn)]]} />
         <Tile label="Total" value={mrsn(d?.tvl.totalMrsn)} hint="collateral + vault + stake" accent />
       </Section>
 

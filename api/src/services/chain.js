@@ -62,7 +62,18 @@ const MARKETS = [
 ];
 
 /**
- * Sync MARKETS with `mersennet_orders_getMarkets`. Chain symbols are bare
+ * Every active market on the chain. Anyone can create one, under any name, so
+ * the lists, tickers and totals show only MARKETS (the ids in LISTED_IDS). This
+ * one is for what belongs to a wallet (positions, orders, fills, results) and for
+ * price scales: whoever holds a position in another market still sees it and can
+ * close it.
+ */
+const ALL_MARKETS = [...MARKETS];
+const LISTED_IDS = new Set(String(process.env.LISTED_MARKET_IDS || MARKETS.map((m) => m.id).join(','))
+  .split(',').map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x > 0));
+
+/**
+ * Sync the market lists with `mersennet_orders_getMarkets`. Chain symbols are bare
  * ("MRSN"); the UI convention is BASE/USD. Hex tick/lot sizes are decoded to
  * plain integers (chain units). On RPC failure the previous list is kept.
  */
@@ -76,12 +87,8 @@ async function refreshMarkets() {
     const toInt = (v) => {
       try { return Number(BigInt(v ?? '0x1')); } catch { return 1; }
     };
-    // Listings from automated end-to-end runs (symbols E2E<n>) are real
-    // on-chain markets but noise for traders; hide them from every list.
-    const hidden = new RegExp(process.env.HIDDEN_MARKET_PATTERN || '^E2E\\d*$', 'i');
     const mapped = live
       .filter((m) => (m.status ?? 'active') === 'active')
-      .filter((m) => !hidden.test(String(m.symbol || '')))
       .map((m) => {
         const base = String(m.symbol || `MKT${m.id}`).toUpperCase();
         return {
@@ -99,8 +106,9 @@ async function refreshMarkets() {
           priceScale: Math.max(1, toInt(m.priceScale ?? 1)),
         };
       });
-    MARKETS.length = 0;
-    MARKETS.push(...mapped);
+    ALL_MARKETS.splice(0, ALL_MARKETS.length, ...mapped);
+    const listed = mapped.filter((m) => LISTED_IDS.has(m.id));
+    if (listed.length) MARKETS.splice(0, MARKETS.length, ...listed);
   } catch (e) {
     console.warn('[chain] refreshMarkets failed (keeping previous list):', e.message);
   }
@@ -301,7 +309,7 @@ async function getWithdrawable(address) {
   const mm = Number(protocol?.maintenanceMarginBps || 0) / 10_000;
   let pnl = 0;
   let maintenance = 0;
-  for (const m of MARKETS) {
+  for (const m of ALL_MARKETS) {
     const pos = await getPosition(m.id, address);
     const size = Number(pos.size);
     if (!size) continue;
@@ -793,13 +801,13 @@ function toChainPrice(marketId, human) {
 
 /** Price scale of a market (1 when unknown). */
 function priceScaleOf(marketId) {
-  const m = MARKETS.find((x) => x.id === Number(marketId));
+  const m = ALL_MARKETS.find((x) => x.id === Number(marketId));
   return m && m.priceScale ? m.priceScale : 1;
 }
 
 /** SQL fragment: divide a chain price by its market's scale (`col` is the market_id column). */
 function priceScaleSql(col = 'market_id') {
-  const cases = MARKETS.filter((m) => m.priceScale && m.priceScale !== 1)
+  const cases = ALL_MARKETS.filter((m) => m.priceScale && m.priceScale !== 1)
     .map((m) => `WHEN ${Number(m.id)} THEN ${Number(m.priceScale)}`).join(' ');
   return cases ? `(CASE ${col} ${cases} ELSE 1 END)` : '1';
 }
@@ -815,6 +823,8 @@ function notionalSql(alias = 'trades') {
 
 module.exports = {
   MARKETS,
+  ALL_MARKETS,
+  refreshMarkets,
   priceScaleOf,
   priceScaleSql,
   notionalSql,

@@ -31,7 +31,7 @@ const FILLS_CSV_HEADER = 'Date,Market,Side,Price,Size,Notional,Role,Block';
 function fillsCsv(address, rows) {
   const addr = String(address).toLowerCase();
   const marketMap = {};
-  for (const m of chain.MARKETS) marketMap[m.id] = m.symbol;
+  for (const m of chain.ALL_MARKETS) marketMap[m.id] = m.symbol;
   const lines = [FILLS_CSV_HEADER];
   for (const r of rows) {
     const date = new Date(r.block_timestamp).toISOString();

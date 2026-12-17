@@ -468,7 +468,7 @@ async function traderTick(address, snap) {
   if (!p || !p.settlementActive || !p.maintenanceMarginBps) return; // liquidations are not live yet
   const mm = p.maintenanceMarginBps / 10_000;
   let notional = 0, pnl = 0, lines = [];
-  for (const m of chain.MARKETS) {
+  for (const m of chain.ALL_MARKETS) {
     // A failed read means no verdict this tick: a partial account can look liquidatable.
     let pos; try { pos = await chain.getPosition(m.id, address); } catch { return; }
     const size = Number(pos.size); if (!size) continue;
@@ -689,7 +689,7 @@ async function statusText(chatId, bot = BOTS.node) {
       out.push(...(await delegatorStatusLines(l.address, snap)));
     } else {
       const p = snap.protocol;
-      let n = 0; for (const m of chain.MARKETS) { try { const pos = await chain.getPosition(m.id, l.address); if (Number(pos.size)) n++; } catch { /* none */ } }
+      let n = 0; for (const m of chain.ALL_MARKETS) { try { const pos = await chain.getPosition(m.id, l.address); if (Number(pos.size)) n++; } catch { /* none */ } }
       const col = await chain.getCollateral(l.address).then(Number).catch(() => null);
       out.push(`Trader <code>${short(l.address)}</code>: collateral ${col == null ? 'unavailable right now' : `${fmt(col, 2)} MRSN`} · ${n} open position${n === 1 ? '' : 's'}${p && p.settlementActive ? '' : ' · liquidation alerts start when settlement goes live'}`);
     }

@@ -49,7 +49,7 @@ router.get('/:address', async (req, res) => {
     const im = Number(protocol?.initialMarginBps || 0) / 10000;
 
     const open = [];
-    for (const m of chain.MARKETS) {
+    for (const m of chain.ALL_MARKETS) {
       const pos = await chain.getPosition(m.id, addr);
       // pos.size is human base units (e.g. 0.5 BTC). Skip dust positions.
       if (!pos.size || Math.abs(pos.size) < 1e-12) continue;

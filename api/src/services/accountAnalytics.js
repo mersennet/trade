@@ -221,10 +221,10 @@ async function isAutomated(addr, db = pool) {
 async function compute(address, window, now = Date.now(), db = pool) {
   const addr = String(address).toLowerCase();
   if (await isAutomated(addr, db)) {
-    return { ...shapeAnalytics([], { address: addr, range: window.range, since: window.since, now, markets: chain.MARKETS, feesCharged: FEES_CHARGED }), automated: true };
+    return { ...shapeAnalytics([], { address: addr, range: window.range, since: window.since, now, markets: chain.ALL_MARKETS, feesCharged: FEES_CHARGED }), automated: true };
   }
   const { rows } = await db.query(analyticsSql(), [addr, window.since == null ? '-infinity' : iso(window.since)]);
-  return shapeAnalytics(rows, { address: addr, range: window.range, since: window.since, now, markets: chain.MARKETS, feesCharged: FEES_CHARGED });
+  return shapeAnalytics(rows, { address: addr, range: window.range, since: window.since, now, markets: chain.ALL_MARKETS, feesCharged: FEES_CHARGED });
 }
 
 // One computation per wallet and range per minute, whoever asks.

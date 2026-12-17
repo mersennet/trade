@@ -73,9 +73,9 @@ test('one explorer statement for every wallet; a wallet without rows gets zeros,
 });
 
 test('equity = native collateral + open PnL at the mark; strict refuses a position without a mark', async (t) => {
-  const saved = { getMarginCollateral: chain.getMarginCollateral, getPosition: chain.getPosition, chainMarkOf: chain.chainMarkOf, markets: [...chain.MARKETS] };
-  t.after(() => { Object.assign(chain, { getMarginCollateral: saved.getMarginCollateral, getPosition: saved.getPosition, chainMarkOf: saved.chainMarkOf }); chain.MARKETS.splice(0, chain.MARKETS.length, ...saved.markets); });
-  chain.MARKETS.splice(0, chain.MARKETS.length, { id: 1 }, { id: 2 }, { id: 3 });
+  const saved = { getMarginCollateral: chain.getMarginCollateral, getPosition: chain.getPosition, chainMarkOf: chain.chainMarkOf, markets: [...chain.ALL_MARKETS] };
+  t.after(() => { Object.assign(chain, { getMarginCollateral: saved.getMarginCollateral, getPosition: saved.getPosition, chainMarkOf: saved.chainMarkOf }); chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, ...saved.markets); });
+  chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, { id: 1 }, { id: 2 }, { id: 3 });
   chain.getMarginCollateral = async () => ({ collateral: 1100, native: 1000, tokenMarginValue: 100, tokens: [] });
   const positions = { 1: { size: 10, entryPrice: 100 }, 2: { size: -2, entryPrice: 50 }, 3: { size: 0, entryPrice: 0 } };
   chain.getPosition = async (id) => positions[id];

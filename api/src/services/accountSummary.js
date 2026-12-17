@@ -105,7 +105,7 @@ async function collateralFlows(addresses, settlement = SETTLEMENT_HEIGHT, db = e
 async function exchangeEquity(addr, { strict = false } = {}) {
   const collateral = await chain.getMarginCollateral(addr);
   let unrealized = 0;
-  for (const m of [...chain.MARKETS]) {
+  for (const m of [...chain.ALL_MARKETS]) {
     const pos = await chain.getPosition(m.id, addr);
     if (!pos.size || Math.abs(pos.size) < 1e-12) continue;
     const mark = (await chain.chainMarkOf(m.id).catch(() => null))?.usd;
