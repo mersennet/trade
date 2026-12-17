@@ -1,9 +1,10 @@
 'use client';
+import { knownScale } from '@/lib/priceScale';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useStore } from '@/stores/useStore';
 import { useWallet } from '@/hooks/useWallet';
 import { api, type Trade, type Order } from '@/lib/api';
-import { formatPrice, formatNumber, cn } from '@/lib/utils';
+import { formatPrice, formatNumber, cn, formatSize } from '@/lib/utils';
 import { useToast } from '@/components/shared/Toast';
 import EmptyState, { SkeletonRows } from '@/components/shared/EmptyState';
 import { closeResult, SHARE_MIN_PNL } from './closeResult';
@@ -693,9 +694,9 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
                       </td>
                       <td className={cn('px-1.5 text-right font-mono tabular-nums whitespace-nowrap', cellY)}>
                         <div className={pairRow}>
-                          <div className="text-foreground/70">{formatPrice(v.entry)}</div>
+                          <div className="text-foreground/70">{formatPrice(v.entry, knownScale(p.marketId))}</div>
                           <span className="hidden @min-[1040px]:inline text-dim" aria-hidden>/</span>
-                          <div className="text-foreground/70">{formatPrice(v.mark)}</div>
+                          <div className="text-foreground/70">{formatPrice(v.mark, knownScale(p.marketId))}</div>
                         </div>
                       </td>
                       <td className={cn('px-1.5 text-right font-mono tabular-nums whitespace-nowrap', cellY, v.pnl >= 0 ? 'text-green' : 'text-red')} title={ROE_HINT}>
@@ -709,7 +710,7 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
                         {v.margin > 0 ? formatNumber(v.margin, 2) : '-'}
                       </td>
                       <td className={cn('px-1.5 text-right text-yellow/70 font-mono tabular-nums', cellY)}>
-                        {v.liq > 0 ? formatPrice(v.liq) : noLiq('max-w-[4.5rem] @min-[1040px]:max-w-none @min-[1040px]:whitespace-nowrap text-right leading-tight')}
+                        {v.liq > 0 ? formatPrice(v.liq, knownScale(p.marketId)) : noLiq('max-w-[4.5rem] @min-[1040px]:max-w-none @min-[1040px]:whitespace-nowrap text-right leading-tight')}
                       </td>
                       <td className={cn('px-1.5 text-right', cellY)}>{tpslCell(p)}</td>
                       <td className={cn('px-1.5 text-right', cellY)}>
@@ -764,12 +765,12 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
                     </div>
                     <div className="grid grid-cols-3 gap-x-3 gap-y-2 mt-2.5">
                       <div className={cell}><span className={label}>Size</span><span className={cn(value, v.size > 0 ? 'text-green' : 'text-red')}>{fmtSize(v.size)}</span></div>
-                      <div className={cell}><span className={label}>Entry</span><span className={value}>{formatPrice(v.entry)}</span></div>
-                      <div className={cell}><span className={label}>Mark</span><span className={value}>{formatPrice(v.mark)}</span></div>
+                      <div className={cell}><span className={label}>Entry</span><span className={value}>{formatPrice(v.entry, knownScale(p.marketId))}</span></div>
+                      <div className={cell}><span className={label}>Mark</span><span className={value}>{formatPrice(v.mark, knownScale(p.marketId))}</span></div>
                       <div className={cell}><span className={label}>Margin</span><span className={value}>{v.margin > 0 ? formatNumber(v.margin, 2) : '-'}</span></div>
                       <div className={cell}>
                         <span className={label}>Liq. price</span>
-                        {v.liq > 0 ? <span className={cn(value, 'text-yellow/80')}>{formatPrice(v.liq)}</span> : noLiq('!flex items-start self-start text-left text-[13px]')}
+                        {v.liq > 0 ? <span className={cn(value, 'text-yellow/80')}>{formatPrice(v.liq, knownScale(p.marketId))}</span> : noLiq('!flex items-start self-start text-left text-[13px]')}
                       </div>
                       <div className={cn(cell, 'items-start')}>
                         <span className={label}>TP/SL</span>
@@ -894,9 +895,9 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
                 {trades.map((t) => (
                   <tr key={t.id} className="border-b border-border/30 hover:bg-surface-2/50 transition-colors">
                     <td className={cn('px-3 py-2 font-mono tabular-nums', t.side === 'buy' ? 'text-green' : 'text-red')}>
-                      {formatPrice(t.price)}
+                      {formatPrice(t.price, knownScale(t.marketId))}
                     </td>
-                    <td className="px-2 py-2 text-right text-foreground/70 font-mono tabular-nums">{formatNumber(t.size, 4)}</td>
+                    <td className="px-2 py-2 text-right text-foreground/70 font-mono tabular-nums">{formatSize(t.size)}</td>
                     <td className="px-2 py-2 text-right text-dim text-[11px]">{new Date(t.time).toLocaleTimeString()}</td>
                   </tr>
                 ))}

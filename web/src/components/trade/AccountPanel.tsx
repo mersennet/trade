@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useStore } from '@/stores/useStore';
 import { useWallet } from '@/hooks/useWallet';
 import { useToast } from '@/components/shared/Toast';
+import { readRpc } from '@/lib/readRpc';
 import { api } from '@/lib/api';
 import { formatNumber, formatPoints, cn } from '@/lib/utils';
 import { explorerTx, MERSENNET_TESTNET } from '@/lib/chain';
@@ -100,7 +101,7 @@ export default function AccountPanel({ compact = false }: { compact?: boolean } 
       // Native MRSN balance, read from the Mersennet RPC directly so it is
       // correct even when the wallet provider briefly serves another chain
       // (Rabby right after an add/switch).
-      const rpc = new e.JsonRpcProvider(MERSENNET_TESTNET.rpcUrls[0]);
+      const rpc = await readRpc();
       const bal = await rpc.getBalance(address);
       setWalletMrsn(Number(e.formatEther(bal)));
     } catch { /* ignore */ }

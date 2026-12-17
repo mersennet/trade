@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JsonRpcSigner } from 'ethers';
 import { useWallet } from '@/hooks/useWallet';
+import ReferralShare from '@/components/shared/ReferralShare';
 import { useToast } from '@/components/shared/Toast';
 import { api, type BuilderCode, type ReferralStatus } from '@/lib/api';
 import { formatNumber } from '@/lib/utils';
@@ -160,7 +161,8 @@ export default function ReferralsPage() {
                 {copiedCode === refCode ? 'Copied' : 'Copy'}
               </button>
             </div>
-            <p className="mt-2 text-xs text-dim">Anyone who opens this link and confirms it in the terminal counts as your referral.</p>
+            <ReferralShare link={`${REFERRAL_BASE}${refCode}`} />
+            <p className="mt-3 text-xs text-dim">Anyone who opens this link and confirms it in the terminal counts as your referral.</p>
           </>
         ) : codesState === 'loading' ? (
           <div className="mt-2 h-[34px] rounded-lg bg-surface-2/70 animate-pulse" aria-label="Loading your link" />

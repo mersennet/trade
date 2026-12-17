@@ -53,11 +53,13 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getMarkets: () => apiFetch<{ markets: Market[] }>('/markets'),
+  getMarkets: () => memo('markets', 5_000, () => apiFetch<{ markets: Market[] }>('/markets')),
   getOrderBook: (id: number) => apiFetch<{ orderbook: OrderBook }>(`/markets/${id}/orderbook`),
   getTicker: (id: number) => apiFetch<Ticker>(`/markets/${id}/ticker`),
   /** Every listed market's ticker in one request, in the order of getMarkets (one call where a page asked getTicker per market). */
-  getTickers: () => apiFetch<{ tickers: MarketTicker[]; timestamp: number }>('/markets/tickers'),
+  /** Outside market prices by market id (display only). */
+  getIndexPrices: () => memo('index-prices', 10_000, () => apiFetch<{ prices: Record<string, number>; at: number | null }>('/markets/index-prices')),
+  getTickers: () => memo('tickers', 2_000, () => apiFetch<{ tickers: MarketTicker[]; timestamp: number }>('/markets/tickers')),
   getCandles: (id: number, resolution = '1h', from?: number, to?: number) => {
     const params = new URLSearchParams({ resolution });
     if (from) params.set('from', from.toString());
@@ -384,6 +386,8 @@ export interface ResultPoint { time: string; result: number; }
 export interface AccountHistory {
   address: string;
   points: ResultPoint[];
+  /** Deposits (positive) and withdrawals (negative) between hourly snapshots, MRSN. */
+  flows?: { time: string; amount: number }[];
   latest: { time: string; result: number; equity: number; deposited: number; withdrawn: number } | null;
   updateMinutes: number;
   /** Only when a range or `since` was asked for: the start of the window (ISO). */

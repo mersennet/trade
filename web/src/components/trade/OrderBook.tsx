@@ -218,7 +218,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
   const spreadText = useMemo(() => {
     if (!(spread > 0)) return '-';
     const out = spread.toLocaleString('en-US', { minimumFractionDigits: tickDecimals, maximumFractionDigits: tickDecimals });
-    return Number(out.replace(/,/g, '')) > 0 ? out : formatPrice(spread);
+    return Number(out.replace(/,/g, '')) > 0 ? out : formatPrice(spread, market.priceScale);
   }, [spread, tickDecimals]);
 
   const buySellRatio = useMemo(() => {
@@ -266,7 +266,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
               )}
             >
               <span className={cn('tabular-nums flex items-center gap-1', color)}>
-                {formatPrice(t.price)}
+                {formatPrice(t.price, market.priceScale)}
                 {isWhale && !tidyTrades && <span className="text-[8px] font-bold text-yellow uppercase tracking-wide">whale</span>}
               </span>
               <span className="text-right text-foreground/60 tabular-nums">{formatNumber(t.size, 5)}</span>
@@ -322,7 +322,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
             {hoverPreview.side === 'buy' ? 'Buy' : 'Sell'} {formatNumber(hoverPreview.size, 2)}
           </span>
           <span className="text-dim"> @ avg </span>
-          <span className="text-foreground">{formatPrice(hoverPreview.vwap)}</span>
+          <span className="text-foreground">{formatPrice(hoverPreview.vwap, market.priceScale)}</span>
           <span className="text-dim"> · impact </span>
           <span className={hoverPreview.impact > 1 ? 'text-yellow' : 'text-foreground'}>
             {hoverPreview.impact < 0.01 ? '<0.01' : hoverPreview.impact.toFixed(2)}%
@@ -433,7 +433,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
                     key={`a-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (buy side)`}
+                    aria-label={`${formatPrice(level.price, market.priceScale)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price, market.priceScale)} (buy side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-red/8 font-mono transition-colors outline-none focus-visible:bg-red/12"
                     onMouseEnter={(e) => previewFor(asks, i, 'buy', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
@@ -441,7 +441,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'buy', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-red/[0.10]" style={{ width: `${level.pct}%` }} />
-                    <span className="relative text-red font-semibold tabular-nums">{formatPrice(level.price)}</span>
+                    <span className="relative text-red font-semibold tabular-nums">{formatPrice(level.price, market.priceScale)}</span>
                     <span className="relative text-right text-foreground/70 tabular-nums">{sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)}</span>
                     <span className="relative text-right text-dim tabular-nums">{sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}</span>
                   </div>
@@ -453,7 +453,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
                   'text-[16px] font-extrabold font-mono tabular-nums tracking-tight transition-colors duration-300 crt-glow',
                   midDir === 'up' ? 'text-green' : midDir === 'down' ? 'text-red' : 'text-primary-bright'
                 )}>
-                  {midPrice ? formatPrice(midPrice) : '-'}
+                  {midPrice ? formatPrice(midPrice, market.priceScale) : '-'}
                 </span>
                 <span className="text-[10px] text-muted px-1.5 py-0.5 rounded bg-surface-3/80 border border-border-subtle whitespace-nowrap">
                   spread <span className="font-mono">{spreadText}{spreadPct > 0 ? ` · ${spreadPct < 0.01 ? '<0.01' : spreadPct.toFixed(2)}%` : ''}</span>
@@ -471,7 +471,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
                     key={`b-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (sell side)`}
+                    aria-label={`${formatPrice(level.price, market.priceScale)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price, market.priceScale)} (sell side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-green/8 font-mono transition-colors outline-none focus-visible:bg-green/12"
                     onMouseEnter={(e) => previewFor(bids, i, 'sell', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
@@ -479,7 +479,7 @@ export default function OrderBook({ splitWide = false }: { splitWide?: boolean }
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'sell', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-green/[0.10]" style={{ width: `${level.pct}%` }} />
-                    <span className="relative text-green font-semibold tabular-nums">{formatPrice(level.price)}</span>
+                    <span className="relative text-green font-semibold tabular-nums">{formatPrice(level.price, market.priceScale)}</span>
                     <span className="relative text-right text-foreground/70 tabular-nums">{sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)}</span>
                     <span className="relative text-right text-dim tabular-nums">{sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}</span>
                   </div>

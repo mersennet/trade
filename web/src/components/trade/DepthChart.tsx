@@ -120,7 +120,7 @@ export default function DepthChart() {
       ctx.fillStyle = colors.text;
       ctx.font = '9px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(formatPrice(price), x, h - padY + 14);
+      ctx.fillText(formatPrice(price, market.priceScale), x, h - padY + 14);
     }
 
     // Bids (left side, green)
@@ -180,7 +180,7 @@ export default function DepthChart() {
       ctx.fillStyle = colors.text;
       ctx.font = '10px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(formatPrice(mid), midX, padY - 6);
+      ctx.fillText(formatPrice(mid, market.priceScale), midX, padY - 6);
     }
   }, [colors]);
 

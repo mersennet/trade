@@ -222,7 +222,7 @@ export default function TradePage() {
   useEffect(() => {
     const ticker = tickers[market.id];
     if (ticker?.markPrice) {
-      document.title = `${formatPrice(ticker.markPrice)} | ${market.base} | Mersennet Trade`;
+      document.title = `${formatPrice(ticker.markPrice, market.priceScale)} | ${market.base} | Mersennet Trade`;
     } else {
       document.title = `${market.base} | Mersennet Trade`;
     }

@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useRef, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useStore } from '@/stores/useStore';
 import { ensureMersennetNetwork, MERSENNET_TESTNET } from '@/lib/chain';
 
@@ -7,6 +7,7 @@ import { ensureMersennetNetwork, MERSENNET_TESTNET } from '@/lib/chain';
 export async function retryMersennetSwitch(eip: { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> }) {
   return ensureMersennetNetwork(eip);
 }
+import { readRpc } from '@/lib/readRpc';
 import { getWalletConnectProvider, type WcProvider } from '@/lib/walletconnect';
 
 declare global {
@@ -107,13 +108,19 @@ export function getActiveWalletProvider(): Eip1193 | null {
   return activeProvider;
 }
 
+// ONE session for the whole page, whichever component connected it. These were kept
+// per component: a dozen components on the trade page each restored the session on
+// load (every restore made the others reload their balances: 120 to 240 requests), and
+// disconnecting from one could not end a WalletConnect session another had opened.
+const eipRef: { current: Eip1193 | null } = { current: null };
+const wcRef: { current: WcProvider | null } = { current: null };
+const listenerRef: { current: ((accs: unknown) => void) | null } = { current: null };
+const chainListenerRef: { current: ((id: unknown) => void) | null } = { current: null };
+const disconnectListenerRef: { current: (() => void) | null } = { current: null };
+let restoreStarted = false;
+
 export function useWallet() {
   const { wallet, setWallet } = useStore();
-  const eipRef = useRef<Eip1193 | null>(null);
-  const wcRef = useRef<WcProvider | null>(null);
-  const listenerRef = useRef<((accs: unknown) => void) | null>(null);
-  const chainListenerRef = useRef<((id: unknown) => void) | null>(null);
-  const disconnectListenerRef = useRef<(() => void) | null>(null);
 
   const removeListeners = useCallback(() => {
     const eip = eipRef.current;
@@ -178,7 +185,7 @@ export function useWallet() {
     // provider: right after a chain add/switch some wallets (Rabby) still
     // briefly serve the previous chain, which made the header show the
     // address's mainnet balance (0) instead of its Mersennet balance.
-    const rpc = new ethers.JsonRpcProvider(MERSENNET_TESTNET.rpcUrls[0]);
+    const rpc = await readRpc();
     const balance = (await rpc.getBalance(address)).toString();
 
     eipRef.current = eip;
@@ -316,10 +323,9 @@ export function useWallet() {
   // alive by the relay; injected wallets are re-attached silently via
   // eth_accounts (no popup) when the wallet still has this site authorized —
   // otherwise a hard refresh would drop a connected wallet on every reload.
-  const restoredRef = useRef(false);
   useEffect(() => {
-    if (restoredRef.current || wallet.address) return;
-    restoredRef.current = true;
+    if (restoreStarted || wallet.address) return;
+    restoreStarted = true;
     if (typeof window === 'undefined') return;
     const type = localStorage.getItem(WALLET_TYPE_KEY);
     if (type === 'walletconnect') {
@@ -361,12 +367,6 @@ export function useWallet() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    return () => {
-      removeListeners();
-    };
-  }, [removeListeners]);
 
   return {
     ...wallet,

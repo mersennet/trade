@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { api, type TraderProfile, type TraderStatRow, type AccountHistory, type ResultRange, walletFill } from '@/lib/api';
 import EquityCurve from '@/components/shared/EquityCurve';
 import { RESULT_RANGES, RESULT_TOOLTIP, formatDay, formatReturn, formatSigned, historyStartText, periodResult, rangeCaption, rangeMs, returnOnDeposits } from '@/lib/pnl';
-import { formatNumber, formatPoints, formatPrice, formatUsd, formatUtcShort, shortenAddress, cn } from '@/lib/utils';
+import { formatNumber, formatPoints, formatPrice, formatUsd, formatUtcShort, shortenAddress, cn, formatSize } from '@/lib/utils';
 
 type Period = ResultRange;
 
@@ -182,7 +182,7 @@ export default function TraderProfilePage() {
                             )}>{side}</span>
                           </td>
                           <td className="px-4 py-2 text-right text-foreground font-mono">{formatPrice(Number(t.price))}</td>
-                          <td className="px-4 py-2 text-right text-foreground font-mono">{formatNumber(Number(t.size), 4)}</td>
+                          <td className="px-4 py-2 text-right text-foreground font-mono">{formatSize(Number(t.size))}</td>
                         </tr>
                       );
                     })}

@@ -1,6 +1,8 @@
 'use client';
+import { knownScale } from '@/lib/priceScale';
+import DailyResult from '@/components/shared/DailyResult';
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { cn, formatNumber, formatPoints, formatPrice, formatUsd } from '@/lib/utils';
+import { cn, formatNumber, formatPoints, formatPrice, formatUsd, formatSize } from '@/lib/utils';
 import { useWallet } from '@/hooks/useWallet';
 import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker, type AccountSummary, type AccountHistory, type ResultPoint, type ResultRange, type Trade, walletFill } from '@/lib/api';
 import Link from 'next/link';
@@ -15,7 +17,16 @@ import { startPoll } from '@/lib/poll';
 import { readVault, type VaultOnChain } from '@/lib/makerVault';
 
 function HealthGauge({ factor }: { factor: number }) {
-  const f = typeof factor === 'number' && isFinite(factor) ? factor : 0;
+  // No margin in use: there is nothing to be healthy or at risk (it read "0.00" in red).
+  if (!(typeof factor === 'number' && isFinite(factor) && factor > 0)) {
+    return (
+      <div className="w-full">
+        <p className="text-[10px] text-dim uppercase tracking-wider font-medium mb-1.5">Health factor</p>
+        <p className="text-sm text-foreground">No margin in use</p>
+      </div>
+    );
+  }
+  const f = factor;
   const clampedFactor = Math.min(Math.max(f, 0), 5);
   const pct = (clampedFactor / 5) * 100;
   const color = f >= 3 ? 'text-green' : f >= 1.5 ? 'text-yellow' : 'text-red';
@@ -267,7 +278,7 @@ export default function PortfolioPage() {
               value={`${((data.marginRatio ?? 0) * 100).toFixed(2)}%`}
               valueClass={(data.marginRatio ?? 0) < 0.8 ? 'text-green' : 'text-red'}
             />
-            <div className="col-span-2 lg:col-span-1 bg-surface border border-border rounded-xl p-3.5 flex items-center justify-center">
+            <div className="col-span-2 lg:col-span-1 bg-surface border border-border rounded-xl p-3.5 flex items-center">
               <HealthGauge factor={data.healthFactor ?? 0} />
             </div>
           </div>
@@ -315,7 +326,10 @@ export default function PortfolioPage() {
                   </p>
                 </div>
                 {ranged.curve.length >= 2 ? (
-                  <EquityCurve data={ranged.curve} height={160} />
+                  <>
+                    <EquityCurve data={ranged.curve} height={160} flows={history?.flows} />
+                    <DailyResult curve={ranged.curve} />
+                  </>
                 ) : (
                   <p className="text-xs text-dim py-6 text-center">{historyStartText(points)}</p>
                 )}
@@ -412,9 +426,9 @@ export default function PortfolioPage() {
                               {isLong ? 'Long' : 'Short'}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono text-foreground tabular-nums">{formatNumber(Math.abs(sizeNum), 4)}</td>
-                          <td className="px-3 py-2.5 text-right font-mono text-muted tabular-nums">{formatPrice(Number(p.entryPrice))}</td>
-                          <td className="px-3 py-2.5 text-right font-mono text-muted tabular-nums">{formatPrice(p.markPrice ?? 0)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-foreground tabular-nums">{formatSize(Math.abs(sizeNum))}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-muted tabular-nums">{formatPrice(Number(p.entryPrice), knownScale(p.marketId))}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-muted tabular-nums">{formatPrice(p.markPrice ?? 0, knownScale(p.marketId))}</td>
                           <td className={cn('px-3 py-2.5 text-right font-mono font-medium tabular-nums', pnl >= 0 ? 'text-green' : 'text-red')}>
                             {pnl >= 0 ? '+' : ''}{formatNumber(pnl)}
                           </td>
@@ -460,9 +474,8 @@ function PortfolioPreview() {
   }, []);
   useEffect(() => {
     if (markets.length === 0) return;
-    const load = () => Promise.all(markets.map((m) => api.getTicker(m.id).then((t) => [m.id, t] as const).catch(() => null)))
-      .then((rows) => setTickers(Object.fromEntries(rows.filter((x): x is readonly [number, Ticker] => !!x))));
-    load();
+    const load = () => api.getTickers().then((r) => setTickers(Object.fromEntries((r.tickers || []).map((t) => [t.marketId, t]))));
+    load().catch(() => {});
     return startPoll(load, 10_000);
   }, [markets]);
   if (failed) return null;
@@ -499,7 +512,7 @@ function PortfolioPreview() {
             return (
               <tr key={m.id} className="border-b border-border/40 last:border-0 hover:bg-surface-2/40">
                 <td className="px-4 py-2.5 font-mono text-foreground">{m.symbol}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice, m.priceScale) : '-'}</td>
                 <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell', chg >= 0 ? 'text-green' : 'text-red')}>{t ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '-'}</td>
                 <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground/70 hidden md:table-cell">{t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '-'}</td>
                 <td className="px-4 py-2.5 text-right font-mono text-foreground/70">{m.maxLeverage}×</td>
