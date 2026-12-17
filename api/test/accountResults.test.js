@@ -273,11 +273,12 @@ test('history: points oldest first, the latest snapshot in full; an absent table
   assert.deepEqual(h, {
     address: A,
     points: [{ time: '2026-12-10T18:55:00.000Z', result: 100 }, { time: '2026-12-10T19:50:00.000Z', result: 130.5 }],
+    flows: [],
     latest: { time: '2026-12-10T19:50:00.000Z', result: 130.5, equity: 630.5, deposited: 500, withdrawn: 0 },
     updateMinutes: 10,
   });
   const missing = { query: async () => { throw Object.assign(new Error('relation "account_result_snapshots" does not exist'), { code: '42P01' }); } };
-  assert.deepEqual(await results.history(A, missing), { address: A, points: [], latest: null, updateMinutes: 10 });
+  assert.deepEqual(await results.history(A, missing), { address: A, points: [], flows: [], latest: null, updateMinutes: 10 });
   await assert.rejects(results.history(A, { query: async () => { throw new Error('connection refused'); } }), /connection refused/);
 });
 

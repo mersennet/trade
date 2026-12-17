@@ -238,7 +238,7 @@ async function build(addr) {
   });
   const products = [
     product('exchange', 'Exchange', '/portfolio', ex),
-    product('vault', 'Maker Vault', '/vault', va),
+    product('vault', 'Maker vault', '/vault', va),
     product('staking', 'Staking', '/staking', st),
     product('node', 'Node', '/staking', no),
     product('referrals', 'Referrals', '/referrals', re),

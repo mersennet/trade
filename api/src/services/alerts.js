@@ -205,7 +205,7 @@ async function pollOnce(bot) {
           [chatId, address, kind, username, bot.id]);
         const when = {
           operator: 'your validator misses slots, is benched or jailed, falls behind the chain, goes silent, runs an outdated build, finishes an upgrade (or the upgrade goes wrong), or a protocol switch is 24 h / 6 h / 1 h away',
-          trader: 'a position gets within reach of liquidation (equity under 1.6× maintenance margin) or is liquidatable',
+          trader: 'a position gets within reach of liquidation (equity under 1.6× maintenance margin) or is liquidatable, and when your limit orders fill (at most one message every ten minutes)',
           delegator: `a validator you delegate to is benched or jailed, goes standby or exits, becomes active again or changes its commission, and when MRSN you undelegated can be withdrawn${staking ? '. A report of your delegations comes every Monday' : ''}`,
         }[kind];
         await say(`Linked to <code>${short(address)}</code> (${kind}). You will hear from me when ${when}.\n\n${help}`);
@@ -462,6 +462,47 @@ async function upgradeWatch(address, { id, tag, b, fresh, lag, latest }) {
   return true;
 }
 
+// ─── fills of resting orders ────────────────────────────────────────────────
+// A trader who takes sees the fill at once; one whose limit order waits on the book is
+// somewhere else when it fills. At most one message per wallet every ten minutes, with
+// everything filled since the last one, so a busy maker is not flooded.
+const FILLS_EVERY_MS = 10 * 60_000;
+
+/** One line per market and side, largest first. `rows` from fillsTick's query. Pure. */
+function fillLines(rows, marketOf) {
+  return rows.map((r) => {
+    const m = marketOf(Number(r.market_id));
+    const size = Number(r.size);
+    const avg = Number(r.notional) / size / (m.priceScale || 1);
+    return { value: avg * size, text: `${r.taker_side === 'sell' ? 'Bought' : 'Sold'} <b>${fmt(size)} ${m.base}</b> at ${avg.toLocaleString('en-US', { maximumFractionDigits: 4 })}${Number(r.fills) > 1 ? ` (${fmt(Number(r.fills))} fills)` : ''}` };
+  }).sort((a, b) => b.value - a.value).slice(0, 8).map((l) => l.text);
+}
+
+// Wallets linked before this kind of message existed asked for liquidation warnings only.
+const FILLS_FOR_LINKS_SINCE = '2026-12-17T12:00:00Z';
+
+async function fillsTick(address) {
+  const chats = await pool.query(
+    `SELECT DISTINCT chat_id, bot FROM alert_links WHERE address = $1 AND kind = 'trader' AND linked_at >= $2`, [address, FILLS_FOR_LINKS_SINCE]);
+  if (!chats.rows.length) return;
+  const head = Number((await pool.query('SELECT COALESCE(MAX(id), 0) AS id FROM trades')).rows[0].id);
+  const last = await stateValue(address, 'fills');
+  // First look: start from now, the past is not news.
+  if (last == null) { await setState(address, 'fills', String(head)); return; }
+  const sent = Number(await stateValue(address, 'fills-sent')) || 0;
+  if (Date.now() - sent < FILLS_EVERY_MS) return;
+  const { rows } = await pool.query(
+    `SELECT market_id, side AS taker_side, SUM(size::numeric) AS size, SUM(price::numeric * size::numeric) AS notional, COUNT(*) AS fills
+       FROM trades WHERE maker = $1 AND taker <> $1 AND id > $2 AND id <= $3 GROUP BY 1, 2`,
+    [address, last, head]);
+  if (rows.length) {
+    const lines = fillLines(rows, (id) => chain.ALL_MARKETS.find((m) => m.id === id) || { base: `market ${id}` });
+    for (const c of chats.rows) await send(c.chat_id, `✅ <b>Your limit orders filled</b> (<code>${short(address)}</code>):\n${lines.join('\n')}\nhttps://trade.mersennet.com/portfolio`, botById(c.bot));
+    await setState(address, 'fills-sent', String(Date.now()));
+  }
+  if (String(head) !== last) await setState(address, 'fills', String(head));
+}
+
 // ─── trader rules ──────────────────────────────────────────────────────────
 async function traderTick(address, snap) {
   const p = snap.protocol;
@@ -709,7 +750,7 @@ async function tick() {
     try {
       if (l.kind === 'operator') await operatorTick(l.address, snap, verified);
       else if (l.kind === 'delegator') await delegatorTick(l.address, snap);
-      else await traderTick(l.address, snap);
+      else { await traderTick(l.address, snap); await fillsTick(l.address); }
     } catch (e) { console.error('[alerts] tick', l.address, e.message); }
   }
   await reportTick(snap).catch((e) => console.error('[alerts] reports', e.message));
@@ -726,4 +767,4 @@ function start() {
   }).catch((e) => console.error('[alerts] init:', e.message));
 }
 
-module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, handleReply, BOTS };
+module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, fillLines, handleReply, BOTS };
