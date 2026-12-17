@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
-import { EXPLORER_ORIGIN, faucetUrl } from '@/lib/links';
+import { useSiteMenu } from '@/lib/useSiteMenu';
+import { openShare } from '@/shared/siteMenu';
 
 const ITEMS = [
   {
@@ -58,68 +59,13 @@ const ITEMS = [
   },
 ];
 
-// Destinations reachable only through the "More" sheet on mobile, under the
-// same four headings as the desktop sidebar (Trade, Earn, Explorer, More) and in
-// the same order, minus the four that sit in the bar itself. Scoped to live
-// features so mobile users aren't shown a wall of empty roadmap screens.
-const MORE_GROUPS: { id: string; label: string; links: { href: string; label: string; tKey?: string; newTab?: boolean }[] }[] = [
-  {
-    id: 'trade',
-    label: 'Trade',
-    links: [
-      { href: '/account', label: 'Account', tKey: 'nav.account' },
-      { href: '/analytics', label: 'Analytics', tKey: 'nav.analytics' },
-    ],
-  },
-  {
-    id: 'earn',
-    label: 'Earn',
-    links: [
-      { href: '/staking', label: 'Staking', tKey: 'nav.staking' },
-      { href: '/points', label: 'Points', tKey: 'nav.points' },
-      { href: '/referrals', label: 'Referrals', tKey: 'nav.referrals' },
-      { href: '/leaderboard', label: 'Leaderboard', tKey: 'nav.leaderboard' },
-      { href: '/competitions', label: 'Competitions', tKey: 'nav.competitions' },
-    ],
-  },
-  {
-    id: 'explorer',
-    label: 'Explorer',
-    links: [
-      { href: `${EXPLORER_ORIGIN}/`, label: 'Overview' },
-      { href: `${EXPLORER_ORIGIN}/blocks`, label: 'Blocks' },
-      { href: `${EXPLORER_ORIGIN}/txs`, label: 'Transactions' },
-      { href: `${EXPLORER_ORIGIN}/accounts`, label: 'Accounts' },
-      { href: `${EXPLORER_ORIGIN}/validators`, label: 'Validators' },
-      { href: `${EXPLORER_ORIGIN}/clob`, label: 'Order books' },
-      { href: `${EXPLORER_ORIGIN}/network`, label: 'Network' },
-      { href: `${EXPLORER_ORIGIN}/tokenomics`, label: 'Tokenomics' },
-      { href: `${EXPLORER_ORIGIN}/upgrades`, label: 'Upgrades' },
-      { href: `${EXPLORER_ORIGIN}/privacy`, label: 'Privacy hub' },
-      { href: `${EXPLORER_ORIGIN}/verify`, label: 'Verifiable chain' },
-    ],
-  },
-  {
-    id: 'more',
-    label: 'More',
-    links: [
-      { href: '/stats', label: 'Stats', tKey: 'nav.stats' },
-      { href: '/whales', label: 'Large trades' },
-      { href: '/feedback', label: 'Feedback' },
-      { href: '/api', label: 'API', tKey: 'nav.api' },
-      { href: faucetUrl(), label: 'Faucet', newTab: true },
-      { href: 'https://docs.mersennet.com', label: 'Docs', newTab: true },
-      { href: 'https://status.mersennet.com', label: 'Status', newTab: true },
-    ],
-  },
-];
-
-const MORE_PAGES = MORE_GROUPS.flatMap((g) => g.links.map((l) => l.href));
-
 export default function BottomBar() {
   const pathname = usePathname();
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
+  // The same menu as on a computer (src/shared/siteMenu.js), every group open.
+  const groups = useSiteMenu(pathname);
+  const onOtherPage = !ITEMS.some((i) => i.href === pathname);
 
   // Close the sheet on navigation.
   useEffect(() => { setMoreOpen(false); }, [pathname]);
@@ -158,29 +104,31 @@ export default function BottomBar() {
               </button>
             </div>
             <div className="p-2 space-y-1">
-              {MORE_GROUPS.map((g) => (
+              {groups.map((g) => (
                 <div key={g.id} role="group" aria-labelledby={`more-group-${g.id}`}>
                   <p id={`more-group-${g.id}`} className="px-3 pt-2 pb-1 text-[0.75rem] font-medium text-dim">{g.label}</p>
                   <div className="grid grid-cols-2 gap-1">
-                    {g.links.map((l) => {
-                      const active = pathname === l.href;
-                      return (
-                        <Link
-                          key={l.href}
-                          href={l.href}
-                          target={l.newTab ? '_blank' : undefined}
-                          rel={l.newTab ? 'noopener' : undefined}
-                          onClick={() => setMoreOpen(false)}
-                          aria-current={active ? 'page' : undefined}
-                          className={cn(
-                            'px-3 py-2.5 rounded-lg text-sm transition-colors',
-                            active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
-                          )}
-                        >
-                          {l.tKey ? t(l.tKey, l.label) : l.label}
-                        </Link>
-                      );
-                    })}
+                    {g.items.filter((l) => !l.sep).map((l) => l.action === 'share' ? (
+                      <button
+                        key={l.label}
+                        type="button"
+                        onClick={() => { setMoreOpen(false); openShare(); }}
+                        className="px-3 py-2.5 rounded-lg text-sm text-left text-foreground hover:bg-surface-2 transition-colors"
+                      >{l.label}</button>
+                    ) : (
+                      <Link
+                        key={l.label}
+                        href={l.local}
+                        target={l.newTab ? '_blank' : undefined}
+                        rel={l.newTab ? 'noopener' : undefined}
+                        onClick={() => setMoreOpen(false)}
+                        aria-current={l.active ? 'page' : undefined}
+                        className={cn(
+                          'px-3 py-2.5 rounded-lg text-sm transition-colors',
+                          l.active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
+                        )}
+                      >{l.label}{l.newTab && <span className="text-dim" aria-hidden="true"> ↗</span>}</Link>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -193,7 +141,7 @@ export default function BottomBar() {
         {ITEMS.map((item) => {
           const isMore = item.href === '/more';
           const isActive = isMore
-            ? moreOpen || MORE_PAGES.includes(pathname)
+            ? moreOpen || onOtherPage
             : pathname === item.href;
           const label = item.tKey ? t(item.tKey, item.label) : item.label;
           const className = cn(

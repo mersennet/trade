@@ -103,7 +103,7 @@ export default function VaultPage() {
       <header className="flex items-end justify-between flex-wrap gap-3">
         <div>
           <h1 className="page-title">
-            Maker Vault
+            Maker vault
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-2 text-[10px] text-dim font-mono">
               <TokenLogo symbol="MRSN" size={12} /> MRSN → mvMRSN
             </span>

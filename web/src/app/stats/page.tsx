@@ -35,7 +35,7 @@ export default function StatsPage() {
     <div className="page-shell space-y-6" data-testid="stats-page">
       <header>
         <div className="flex items-center gap-2 flex-wrap">
-          <h1 className="page-title">Network stats</h1>
+          <h1 className="page-title">Network Stats</h1>
           <span className="px-1.5 py-0.5 bg-primary/10 text-primary rounded text-[9px] font-semibold uppercase tracking-wider">Public testnet · live</span>
         </div>
         <p className="page-sub">

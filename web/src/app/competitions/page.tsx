@@ -86,7 +86,7 @@ export default function CompetitionsPage() {
   return (
     <div className="page-shell space-y-5">
       <header>
-        <h1 className="page-title">Competitions</h1>
+        <h1 className="page-title">Competition</h1>
         <p className="page-sub">{s?.seasonEnded
           ? 'The weekly sprint ran through Season 1. Its past weeks and winners stay here.'
           : 'One competition is running: the weekly sprint. Every wallet that trades is in, there is nothing to join.'}</p>

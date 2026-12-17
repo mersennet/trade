@@ -1,0 +1,59 @@
+/* The menu of every Mersennet site: see siteMenu.js (both files are identical in the explorer
+   and the trade repository). Colours come from the --sm-* values each site sets. */
+.sm { position: fixed; left: 0; top: 0; z-index: 40; display: flex; flex-direction: column; width: 180px; height: 100vh; height: 100dvh;
+  overflow: hidden; background: var(--sm-ground); border-right: 1px solid var(--sm-line); }
+.sm-brand { flex: none; box-sizing: border-box; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-bottom: 1px solid var(--sm-line); white-space: nowrap; }
+.sm-brand img { flex: none; width: 30px; height: 30px; }
+.sm-brand span { font-size: 12px; font-weight: 800; letter-spacing: .08em; color: var(--sm-on); }
+.sm-nav { flex: 1; min-height: 0; overflow: hidden auto; padding: 6px 6px 30px; scrollbar-width: thin; scrollbar-color: var(--sm-line) transparent; }
+.sm-group + .sm-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--sm-line); }
+.sm-head, .sm-item { box-sizing: border-box; display: flex; align-items: center; width: 100%; height: 30px; padding: 0 8px 0 10px; gap: 10px;
+  border: 0; background: none; font: inherit; font-size: 13px; line-height: 1; text-align: left; white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s; }
+.sm-head { font-weight: 600; color: var(--sm-dim); }
+.sm-item { font-weight: 500; color: var(--sm-text); margin-bottom: 1px; }
+.sm-head:hover, .sm-item:hover { background: var(--sm-hover); color: var(--sm-strong); }
+.sm-item.active { background: var(--sm-block); color: var(--sm-on); }
+.sm-ico { flex: none; width: 20px; display: flex; align-items: center; justify-content: center; }
+.sm-ico svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sm-head .sm-ico svg { width: 12px; height: 12px; stroke-width: 2.2; transition: transform .15s; }
+.sm-group.open > .sm-head .sm-ico svg { transform: rotate(90deg); }
+.sm-group:not(.open) > .sm-items { display: none; }
+.sm-sep { width: 44px; height: 1px; margin: 5px 0 6px 12px; background: var(--sm-line); border: 0; }
+.sm-out { margin-left: auto; font-size: 12px; color: var(--sm-dim); }
+
+/* The narrow form (the trade screen, and every page on a small laptop): icons only, opening over
+   the page when the pointer or the keyboard is on it. Nothing moves when it opens. */
+.sm.rail { width: 52px; transition: width .15s, box-shadow .15s; }
+.sm.rail:hover, .sm.rail:has(:focus-visible) { width: 180px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, .45); }
+.sm.rail:hover { transition-delay: .1s; }
+.sm.rail .sm-label, .sm.rail .sm-out, .sm.rail .sm-brand span { opacity: 0; transition: opacity .15s; }
+.sm.rail:is(:hover, :has(:focus-visible)) :is(.sm-label, .sm-out, .sm-brand span) { opacity: 1; }
+.sm.rail .sm-sep { width: 16px; }
+.sm.rail:is(:hover, :has(:focus-visible)) .sm-sep { width: 44px; }
+.sm.rail .sm-nav { scrollbar-width: none; }
+@media (min-width: 768px) and (max-width: 1279px) {
+  .sm:not(.drawer) { width: 52px; transition: width .15s, box-shadow .15s; }
+  .sm:not(.drawer):hover, .sm:not(.drawer):has(:focus-visible) { width: 180px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, .45); }
+  .sm:not(.drawer) :is(.sm-label, .sm-out, .sm-brand span) { opacity: 0; transition: opacity .15s; }
+  .sm:not(.drawer):is(:hover, :has(:focus-visible)) :is(.sm-label, .sm-out, .sm-brand span) { opacity: 1; }
+  .sm:not(.drawer) .sm-nav { scrollbar-width: none; }
+}
+.sm.drawer { width: 248px; }
+.sm.drawer :is(.sm-head, .sm-item) { height: 38px; font-size: 14px; }
+
+.sm-share { width: min(420px, calc(100vw - 32px)); margin: auto; padding: 18px 20px; border: 1px solid var(--sm-line); border-radius: 8px;
+  background: var(--sm-ground); color: var(--sm-text); font-size: 13.5px; line-height: 1.5; }
+.sm-share::backdrop { background: rgba(0, 0, 0, .6); }
+.sm-share p { margin: 10px 0 14px; }
+.sm-share-head { display: flex; align-items: center; justify-content: space-between; }
+.sm-share h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--sm-strong); }
+.sm-share button, .sm-share-ways a { box-sizing: border-box; height: 36px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--sm-line); border-radius: 5px; background: var(--sm-hover); color: var(--sm-strong); font: inherit; font-weight: 600; cursor: pointer; }
+.sm-share-head button { width: 32px; height: 32px; padding: 0; font-size: 20px; background: none; border: 0; color: var(--sm-dim); }
+.sm-share-link { display: flex; gap: 8px; }
+.sm-share-link input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--sm-line); border-radius: 5px; background: transparent; color: var(--sm-strong); font: inherit; }
+.sm-share-ways { display: flex; gap: 8px; margin-top: 10px; }
+.sm-share-ways > * { flex: 1; }
+.sm-share .sm-share-note { margin: 14px 0 0; font-size: 12.5px; color: var(--sm-dim); }
+.sm-share-note a { color: var(--sm-on); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .sm, .sm * { transition: none !important; } }

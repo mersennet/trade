@@ -46,7 +46,7 @@ export default function ApiPage() {
   return (
     <div className="page-shell space-y-8">
       <div className="text-center mb-8">
-        <h1 className="page-title">Mersennet Trade API</h1>
+        <h1 className="page-title">Mersennet API How To</h1>
         <p className="page-sub mx-auto">REST + WebSocket API for trading bots and integrations</p>
       </div>
 

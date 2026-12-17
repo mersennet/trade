@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import '@/shared/siteMenu.css';
 import Providers from '@/components/Providers';
 import Shell from '@/components/layout/Shell';
 import BottomBar from '@/components/layout/BottomBar';

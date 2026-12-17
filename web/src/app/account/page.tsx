@@ -84,7 +84,7 @@ function Account() {
 
   const header = (
     <header className="mb-2">
-      <h1 className="page-title">Account summary</h1>
+      <h1 className="page-title">Your Account</h1>
       <p className="page-sub">
         What this wallet has made or lost on every Mersennet product since it started, in testnet MRSN.
       </p>

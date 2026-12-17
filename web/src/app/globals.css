@@ -563,3 +563,7 @@ input, select, textarea { min-width: 0; }
 /* Words inside a table cell (cells are in the mono face for their numbers):
    the text face. Tailwind's own font-sans class is the mono face here. */
 .font-text { font-family: var(--font-sans); font-variant-numeric: normal; }
+
+/* The shared menu (src/shared/siteMenu.css): the terminal's colours for it. */
+:root { --sm-ground: var(--surface); --sm-line: var(--border-color); --sm-text: var(--muted); --sm-dim: var(--dim); --sm-strong: var(--foreground);
+  --sm-hover: var(--surface-2); --sm-block: var(--primary-dim); --sm-on: var(--primary-bright); }
