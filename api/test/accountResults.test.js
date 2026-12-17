@@ -73,22 +73,34 @@ test('one explorer statement for every wallet; a wallet without rows gets zeros,
 });
 
 test('equity = native collateral + open PnL at the mark; strict refuses a position without a mark', async (t) => {
-  const saved = { getMarginCollateral: chain.getMarginCollateral, getPosition: chain.getPosition, chainMarkOf: chain.chainMarkOf, markets: [...chain.ALL_MARKETS] };
-  t.after(() => { Object.assign(chain, { getMarginCollateral: saved.getMarginCollateral, getPosition: saved.getPosition, chainMarkOf: saved.chainMarkOf }); chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, ...saved.markets); });
+  const saved = { getMarginCollateral: chain.getMarginCollateral, getPosition: chain.getPosition, chainMarkOf: chain.chainMarkOf, rpcCall: chain.rpcCall, markets: [...chain.ALL_MARKETS] };
+  t.after(() => { Object.assign(chain, { getMarginCollateral: saved.getMarginCollateral, getPosition: saved.getPosition, chainMarkOf: saved.chainMarkOf, rpcCall: saved.rpcCall }); chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, ...saved.markets); });
   chain.ALL_MARKETS.splice(0, chain.ALL_MARKETS.length, { id: 1 }, { id: 2 }, { id: 3 });
   chain.getMarginCollateral = async () => ({ collateral: 1100, native: 1000, tokenMarginValue: 100, tokens: [] });
   const positions = { 1: { size: 10, entryPrice: 100 }, 2: { size: -2, entryPrice: 50 }, 3: { size: 0, entryPrice: 0 } };
   chain.getPosition = async (id) => positions[id];
   let marks = { 1: { usd: 112 }, 2: { usd: 55 }, 3: null };
   chain.chainMarkOf = async (id) => marks[id];
+  chain.rpcCall = async (m) => { assert.equal(m, 'mersennet_orders_getAccount'); return { positions: [{ marketId: 1, realizedPnl: '-70' }, { marketId: 8, realizedPnl: '50' }] }; };
+  const kept = { native: 1000, realized: -20 };
   // 10 x (112 - 100) + (-2) x (55 - 50) = 110; token collateral is not part of the result.
-  assert.deepEqual(await account.exchangeEquity(A), { equity: 1110, unrealized: 110 });
-  assert.deepEqual(await account.exchangeEquity(A, { strict: true }), { equity: 1110, unrealized: 110 }, 'a flat market needs no mark');
+  assert.deepEqual(await account.exchangeEquity(A), { equity: 1110, unrealized: 110, ...kept });
+  assert.deepEqual(await account.exchangeEquity(A, { strict: true }), { equity: 1110, unrealized: 110, ...kept }, 'a flat market needs no mark');
   marks = { 1: { usd: 112 }, 2: null, 3: null };
-  assert.deepEqual(await account.exchangeEquity(A), { equity: 1120, unrealized: 120 }, 'account page: no mark counts at entry');
+  assert.deepEqual(await account.exchangeEquity(A), { equity: 1120, unrealized: 120, ...kept }, 'account page: no mark counts at entry');
   await assert.rejects(account.exchangeEquity(A, { strict: true }), /no mark price for market 2/);
   chain.getPosition = async () => { throw new Error('rpc down'); };
   await assert.rejects(account.exchangeEquity(A, { strict: true }), /rpc down/, 'a failed read is never a flat position');
+});
+
+test('withdrawn is at most what the chain\'s books leave open: refused withdrawals do not count', () => {
+  const paid = account.paidWithdrawals;
+  // Live, 17 Dec: 7,001 deposited, -1,246 realized, 5,755 left, one refused request for 2^64-1.
+  assert.equal(paid({ deposited: 7001, withdrawn: 18446744073709551615, realized: -1246, native: 5755 }), 0);
+  assert.equal(paid({ deposited: 24769, withdrawn: 69985, realized: 161608, native: 116392 }), 69985, 'all paid: unchanged');
+  assert.equal(paid({ deposited: 1312, withdrawn: 312, realized: -610, native: 312 }), 312, 'a liquidation fee of 78 leaves the paid one alone');
+  assert.equal(paid({ deposited: 152, withdrawn: 152, realized: -1, native: 150 }), 1, 'one of two requests was refused');
+  assert.equal(paid({ deposited: 1000, withdrawn: 0, realized: -16386, native: 0 }), 0, 'a loss beyond the deposit');
 });
 
 test('return on deposits: percent of everything deposited, 0 when nothing was', () => {

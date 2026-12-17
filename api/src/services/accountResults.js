@@ -199,9 +199,10 @@ async function measure(addresses, protocol) {
   await inPool(addresses, CONCURRENCY, async (address) => {
     const started = Date.now();
     try {
-      const { deposited, withdrawn, error } = flows.get(address);
+      const { deposited, withdrawn: requested, error } = flows.get(address);
       if (error) throw error;
-      const { equity } = await account.exchangeEquity(address, { strict: true });
+      const { equity, native, realized } = await account.exchangeEquity(address, { strict: true });
+      const withdrawn = account.paidWithdrawals({ deposited, withdrawn: requested, realized, native });
       const result = account.exchangeResult({ equity, deposited, withdrawn });
       if (![result, equity, deposited, withdrawn].every(Number.isFinite)) throw new Error('not a number');
       rows.push({ address, result: round(result, 6), equity: round(equity, 6), deposited: round(deposited, 6), withdrawn: round(withdrawn, 6) });
