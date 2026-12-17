@@ -1,8 +1,8 @@
 [
   {
-    "id": "GHSA-vfj7-8cjw-p6xm",
-    "package": "braces",
-    "reason": "Lint tooling only (eslint-config-next > @next/eslint-plugin-next > fast-glob > micromatch > braces), never shipped to users; no patched braces release yet. Drop this entry once one exists.",
-    "expires": "2026-11-04"
+    "id": "GHSA-mrhx-c7xc-m3w5",
+    "package": "zod",
+    "reason": "Only inside the WalletConnect library (@reown/appkit-wallet pins zod 3), in the visitor's own browser: an oversized message could slow down that visitor's tab, never our servers. The only fix npm offers is an old major version of WalletConnect. Drop this entry once WalletConnect moves to zod 4.6.6 or later.",
+    "expires": "2027-02-28"
   }
 ]
