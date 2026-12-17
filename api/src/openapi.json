@@ -49,6 +49,22 @@
         }
       }
     },
+    "/markets/index-prices": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "listIndexPrices",
+        "summary": "Outside market price of each listed asset",
+        "description": "The US dollar price of each listed asset on an outside exchange, shown in the terminal as Index. For display only: the chain does not use it, and no position is margined or liquidated by it. Refreshed every 15 seconds. MRSN has no outside price and is left out, and so is an asset whose price is older than two minutes.",
+        "responses": {
+          "200": {
+            "description": "Prices by market id.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IndexPrices" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/tickers": {
       "get": {
         "tags": ["Markets"],
@@ -542,6 +558,15 @@
           }
         ]
       },
+      "IndexPrices": {
+        "type": "object",
+        "required": ["prices", "at", "timestamp"],
+        "properties": {
+          "prices": { "type": "object", "description": "US dollar price by market id.", "additionalProperties": { "type": "number" } },
+          "at": { "type": ["integer", "null"], "description": "When the prices were read, in Unix milliseconds. null before the first reading." },
+          "timestamp": { "$ref": "#/components/schemas/TimestampMs" }
+        }
+      },
       "TickerList": {
         "type": "object",
         "required": ["tickers", "timestamp"],
@@ -859,7 +884,7 @@
       },
       "AccountHistory": {
         "type": "object",
-        "required": ["address", "points", "latest", "updateMinutes"],
+        "required": ["address", "points", "flows", "latest", "updateMinutes"],
         "properties": {
           "address": { "type": "string", "description": "The address, in lower case." },
           "points": {
@@ -884,6 +909,18 @@
               "equity": { "type": "number", "description": "Collateral on the order book plus open profit or loss." },
               "deposited": { "type": "number", "description": "Collateral deposited so far." },
               "withdrawn": { "type": "number", "description": "Collateral withdrawn so far." }
+            }
+          },
+          "flows": {
+            "type": "array",
+            "description": "Deposits and withdrawals between two snapshots, oldest first, the newest 50.",
+            "items": {
+              "type": "object",
+              "required": ["time", "amount"],
+              "properties": {
+                "time": { "type": "string", "format": "date-time", "description": "The first snapshot that includes it." },
+                "amount": { "type": "number", "description": "Net amount in MRSN: positive for a deposit, negative for a withdrawal." }
+              }
             }
           },
           "updateMinutes": { "type": "integer", "description": "Minutes between two snapshots." },
