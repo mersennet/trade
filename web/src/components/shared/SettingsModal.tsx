@@ -164,7 +164,7 @@ export default function SettingsModal() {
             />
             <ToggleRow
               label="Dead Man's Switch"
-              description="Auto-cancel server-side trigger orders when you leave. On-chain resting orders stay on the book — cancel those from Open Orders."
+              description="Auto-cancel server-side trigger orders when you leave. On-chain resting orders stay on the book. Cancel those from Open Orders."
               checked={deadManEnabled}
               onChange={setDeadMan}
             />
@@ -223,10 +223,15 @@ export default function SettingsModal() {
  * One-click trading = an agent key. Enabling grants the key on-chain (one
  * confirmation), funds it with gas (a second one), then orders, closes, brackets
  * and conditional orders sign silently while positions stay on the main wallet.
+ *
+ * The one enable / revoke / top-up flow, shared by Settings and by the offer in
+ * the order confirmation (components/trade/OneClickOffer).
  */
-function OneClickSection() {
+export function useOneClickSetup() {
   const { address, provider, isConnected } = useWallet();
-  const { oneClickEnabled, setOneClick, setSessionKey } = useStore();
+  const oneClickEnabled = useStore((s) => s.oneClickEnabled);
+  const setOneClick = useStore((s) => s.setOneClick);
+  const setSessionKey = useStore((s) => s.setSessionKey);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [step, setStep] = useState<string | null>(null);
@@ -276,6 +281,11 @@ function OneClickSection() {
     catch (e) { setError((e as Error).message?.slice(0, 200) || 'failed'); }
     finally { setBusy(null); }
   };
+  return { isConnected, oneClickEnabled, status, busy, step, error, rec, enable, disable, topUp };
+}
+
+function OneClickSection() {
+  const { isConnected, oneClickEnabled, status, busy, step, error, rec, enable, disable, topUp } = useOneClickSetup();
 
   const blocksLeft = status?.expiresAtBlock ? Math.max(0, status.expiresAtBlock - status.height) : 0;
   // ~2 s blocks → "6 d 21 h" rather than "~165 h".
@@ -303,14 +313,14 @@ function OneClickSection() {
       </div>
       {!isConnected && <p className="text-[10px] text-dim">Connect a wallet to set up one-click trading.</p>}
       {isConnected && status && !status.active && (
-        <p className="text-[10px] text-dim">Activates at block {status.agentDelegationHeight ? status.agentDelegationHeight.toLocaleString() : '—'} (now {status.height.toLocaleString()}).</p>
+        <p className="text-[10px] text-dim">Activates at block {status.agentDelegationHeight ? status.agentDelegationHeight.toLocaleString() : '-'} (now {status.height.toLocaleString()}).</p>
       )}
       {step && <p className="text-[10px] text-primary">{step}</p>}
       {error && <p className="text-[10px] text-red">{error}</p>}
       {isConnected && oneClickEnabled && rec && status && (
         <div className="text-[10px] text-dim font-mono flex flex-wrap gap-x-3 gap-y-0.5">
           <span>agent {rec.address.slice(0, 8)}…{rec.address.slice(-4)}</span>
-          <span>gas {status.gasMrsn === null ? '—' : status.gasMrsn.toFixed(3)} MRSN{ordersLeftText}{status.gasMrsn !== null && status.gasMrsn < AGENT_GAS_LOW_MRSN ? ' (low)' : ''}</span>
+          <span>gas {status.gasMrsn === null ? '-' : status.gasMrsn.toFixed(3)} MRSN{ordersLeftText}{status.gasMrsn !== null && status.gasMrsn < AGENT_GAS_LOW_MRSN ? ' (low)' : ''}</span>
           <span>permission expires in {expiresIn}</span>
           <button onClick={topUp} disabled={!!busy} className="text-primary hover:underline">{busy === 'gas' ? 'sending…' : `top up ${AGENT_GAS_TOPUP_MRSN} MRSN gas`}</button>
         </div>
@@ -320,7 +330,7 @@ function OneClickSection() {
           The key is an ordinary wallet kept in this browser; its MRSN only pays gas for the orders it signs
           (about 0.00007 MRSN each). Nothing is lost when the permission expires or you stop using it: the
           gas stays in the key, <span className="text-foreground/80">Revoke</span> returns it to your wallet, and enabling again later
-          reuses the same key and balance — one confirmation, no new gas unless it ran low.
+          reuses the same key and balance (one confirmation, no new gas unless it ran low).
         </p>
       )}
     </div>

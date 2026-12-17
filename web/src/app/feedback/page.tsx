@@ -71,7 +71,7 @@ export default function FeedbackPage() {
       <div className="max-w-2xl space-y-5">
       {/* Header */}
       <header>
-        <h1 className="page-title">Beta feedback</h1>
+        <h1 className="page-title">Feedback</h1>
         <p className="page-sub">
           Found a bug? Want a feature? Confused by something? Tell us. Beta testers shape the product.
           {' '}Prefer to talk? Our official community chat: <a href="https://t.me/Mersennet" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">t.me/Mersennet</a> · <a href="https://discord.gg/aJSQ63PUes" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Discord</a>.

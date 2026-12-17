@@ -3,6 +3,7 @@ try { require('dotenv').config({ path: require('path').join(__dirname, '.env'), 
 const { Pool } = require('pg');
 const http = require('http');
 const WebSocket = require('ws');
+const season1Freeze = require('./season1Freeze');
 
 const RPC_URL = process.env.RPC_URL || 'https://rpc.mersennet.com';
 const WS_URL = process.env.WS_URL || 'wss://rpc.mersennet.com';
@@ -60,6 +61,15 @@ const BOT_ADDRESSES = [...new Set(
 // it over the internal network (the port is not published externally).
 const REPORT_HOST = process.env.REPORT_HOST || '127.0.0.1';
 
+// Where trades come from. `push` (default): the WebSocket trade push and the
+// report endpoint, stamped with the cursor (an approximate block) and NOW().
+// `blocks`: read from the blocks themselves (blocks.js), with each block's
+// number and timestamp, undone when the node switches branch; the WebSocket is
+// not used and the report endpoint accepts and ignores reports.
+const TRADE_SOURCE = (process.env.TRADE_SOURCE || 'push').trim().toLowerCase();
+if (!['push', 'blocks'].includes(TRADE_SOURCE)) { console.error(`[indexer] TRADE_SOURCE must be push or blocks, not "${TRADE_SOURCE}"`); process.exit(1); }
+const FROM_BLOCKS = TRADE_SOURCE === 'blocks';
+
 const pool = new Pool({ connectionString: DB_URL, max: 10, idleTimeoutMillis: 30000 });
 let rpcId = 1;
 
@@ -68,12 +78,30 @@ async function rpc(method, params = []) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }),
+    // Block mode waits on every answer: a hung request must not stall it.
+    ...(FROM_BLOCKS ? { signal: AbortSignal.timeout(15_000) } : {}),
   });
   if (!res.ok) throw new Error(`RPC HTTP ${res.status}: ${res.statusText}`);
   const json = await res.json();
   if (json.error) throw new Error(json.error.message || JSON.stringify(json.error));
   return json.result;
 }
+
+const { createBlockIngestor, repairCandles, rebuildCandles } = require('./blocks');
+const blockIngestor = createBlockIngestor({
+  pool, rpc,
+  batch: Number(process.env.BLOCK_BATCH || 50),
+  concurrency: Number(process.env.BLOCK_CONCURRENCY || 5),
+  searchDepth: Number(process.env.REORG_SEARCH_DEPTH || 1024),
+  bootstrapDepth: Number(process.env.SWITCHOVER_DEPTH || 600),
+  edgeWindow: Number(process.env.SWITCHOVER_EDGE || 30),
+  onRewind: (_fork, fromTs) => repairCandles(pool, fromTs),
+  // Order history (orders_history) for real users: the Maker Vault's and the
+  // bots' quotes are left out.
+  orderSkip: [process.env.VAULT_ADDRESS || '0xe77F94c4Bf7D6d2E2371aFdE440a0b9b8a567725', ...BOT_ADDRESSES],
+  // 90 days on 131071; kept for good elsewhere (the Season 2 missions read it).
+  orderDays: Number(process.env.ORDER_HISTORY_DAYS || (Number(process.env.CHAIN_ID || 131071) === 131071 ? 90 : 0)),
+});
 
 async function getLastIndexedBlock() {
   const r = await pool.query('SELECT last_block FROM indexer_state WHERE id = 1');
@@ -346,8 +374,8 @@ async function syncPriceScales() {
       const o = cut > 0
         ? await client.query('UPDATE orders_history SET price = price * $2 WHERE market_id = $1 AND block_number < $3', [id, k, cut])
         : await client.query('UPDATE orders_history SET price = price * $2 WHERE market_id = $1', [id, k]);
-      // Candles: multiply everything; the last day is re-aggregated from
-      // trades within a minute (authoritative), older buckets keep the factor.
+      // Candles: multiply everything; the last day is built again from the
+      // trades right after the commit (authoritative), older buckets keep the factor.
       // A relisted market's candles are dropped instead (see aggregateCandles).
       const c = relist
         ? await client.query('DELETE FROM candles WHERE market_id = $1', [id])
@@ -360,6 +388,10 @@ async function syncPriceScales() {
         ON CONFLICT (market_id) DO UPDATE SET scale = EXCLUDED.scale, updated_at = NOW()`, [id, chainScale]);
       await client.query('COMMIT');
       PRICE_SCALES.set(id, chainScale);
+      // Rows stored after the switch block already carried the new scale, and a
+      // relisted market's chart restarts at its relist block.
+      rebuildCandles(pool, { from: Date.now() - 86_400_000, to: Date.now(), markets: [id] })
+        .catch((e) => console.error(`[scale] market ${id} candles:`, e.message));
       console.log(`[scale] market ${id}: ${stored} -> ${chainScale} (×${k}); rescaled ${t.rowCount} trades, ${o.rowCount} orders; ${relist ? `relisted at ${cut}, dropped` : 'rescaled'} ${c.rowCount} candles`);
       const oracle = relist && ORACLE_MARKETS.find((om) => om.id === id);
       if (oracle) backfillMarket(oracle, 0).catch((e) => console.error(`[backfill] ${oracle.symbol} after relist:`, e.message));
@@ -568,56 +600,63 @@ async function backfillOracleCandles() {
   console.log('[backfill] done');
 }
 
+// ---------------------------------------------------------------------------
+// Candles from trades
+// ---------------------------------------------------------------------------
+// A bucket is only ever written from ALL the trades inside its own time range
+// (blocks.js rebuildCandles). Re-aggregating a sliding window and overwriting
+// each bucket's volume made a bucket lose volume as the window slid past it.
+// Each run takes the trades stored since the last one (by id, the cursor is
+// kept in candle_aggregation so a restart or a long catch-up loses nothing)
+// and rebuilds the whole buckets, of every resolution, that hold their times,
+// for their markets only. The trades of a market and time range come from the
+// (market_id, block_timestamp) index, so a run costs what its buckets hold:
+// minutes of trades for 1m to 1h, the current day for 1d, the current week
+// for 1w.
+const CANDLE_LATE_IDS = 1000; // also re-read the newest ids below the cursor: a row can commit after a higher id was seen
+const CANDLE_FIRST_RUN = '1 day'; // no cursor yet: start with the trades of the last day
+let candlesRunning = false;
+
+async function candleCursor() {
+  const read = () => pool.query('SELECT last_trade_id FROM candle_aggregation WHERE id = 1');
+  let r;
+  try { r = await read(); } catch (e) {
+    if (e.code !== '42P01') throw e; // undefined_table: first run on this database
+    await pool.query(`CREATE TABLE IF NOT EXISTS candle_aggregation (
+      id SMALLINT PRIMARY KEY DEFAULT 1, last_trade_id BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    r = await read();
+  }
+  if (r.rows.length) return r.rows[0].last_trade_id;
+  await pool.query(
+    `INSERT INTO candle_aggregation (id, last_trade_id)
+     SELECT 1, COALESCE((SELECT MIN(id) - 1 FROM trades WHERE block_timestamp > NOW() - interval '${CANDLE_FIRST_RUN}'),
+                        (SELECT MAX(id) FROM trades), 0)
+     ON CONFLICT (id) DO NOTHING`);
+  return (await read()).rows[0].last_trade_id;
+}
+
 async function aggregateCandles() {
-  const resolutions = [
-    { name: '1m', interval: '1 minute' },
-    { name: '5m', interval: '5 minutes' },
-    { name: '15m', interval: '15 minutes' },
-    { name: '1h', interval: '1 hour' },
-    { name: '4h', interval: '4 hours' },
-    { name: '1d', interval: '1 day' },
-    { name: '1w', interval: '1 week' },
-  ];
-  
-  for (const res of resolutions) {
-    try {
-      await pool.query(`
-        INSERT INTO candles (market_id, resolution, open_time, open, high, low, close, volume, trade_count)
-        SELECT
-          market_id,
-          $1 as resolution,
-          -- date_bin aligns every timeframe correctly (the old minute-modulo
-          -- math produced hourly buckets mislabeled as 4h/1d/1w). Epoch
-          -- origin matches the JS bucketStart() used by the synth writer so
-          -- synthetic and trade-derived candles share bucket boundaries.
-          date_bin('${res.interval}', block_timestamp, TIMESTAMPTZ '1970-01-01') as open_time,
-          (array_agg(price ORDER BY block_timestamp ASC))[1] as open,
-          MAX(price) as high,
-          MIN(price) as low,
-          (array_agg(price ORDER BY block_timestamp DESC))[1] as close,
-          SUM(size) as volume,
-          COUNT(*) as trade_count
-        FROM trades
-        WHERE block_timestamp IS NOT NULL AND block_timestamp > NOW() - interval '1 day'
-          AND NOT EXISTS (SELECT 1 FROM market_relists r
-                           WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-        GROUP BY market_id, open_time
-        ON CONFLICT (market_id, resolution, open_time)
-        DO UPDATE SET
-          -- A trade-derived candle fully REPLACES a synthetic (trade_count=0)
-          -- one: merging with GREATEST/LEAST kept stale synthetic highs/lows
-          -- and the synthetic open forever. Trade-vs-trade updates still
-          -- merge so late-arriving trades widen the range.
-          open  = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.open ELSE candles.open END,
-          high  = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.high ELSE GREATEST(candles.high, EXCLUDED.high) END,
-          low   = CASE WHEN candles.trade_count = 0 THEN EXCLUDED.low  ELSE LEAST(candles.low, EXCLUDED.low) END,
-          close = EXCLUDED.close,
-          volume = EXCLUDED.volume,
-          trade_count = EXCLUDED.trade_count
-      `, [res.name]);
-    } catch (e) {
-      console.error(`[candles] Error aggregating ${res.name}:`, e.message);
+  if (candlesRunning) return; // a slow run is not joined by the next tick
+  candlesRunning = true;
+  try {
+    const cursor = await candleCursor();
+    const fresh = (await pool.query(
+      `SELECT MAX(id) AS max_id, MIN(block_timestamp) AS lo, MAX(block_timestamp) AS hi, array_agg(DISTINCT market_id) AS markets
+         FROM trades WHERE id > $1::bigint - ${CANDLE_LATE_IDS}`, [cursor])).rows[0];
+    if (fresh.max_id == null || BigInt(fresh.max_id) < BigInt(cursor)) {
+      // The cursor is ahead of the table (a rewind removed the newest trades,
+      // or the table was reset): start over from the last day.
+      if (BigInt(cursor) > 0n) await pool.query('DELETE FROM candle_aggregation WHERE id = 1');
+      return;
     }
+    if (BigInt(fresh.max_id) === BigInt(cursor)) return; // no trade since the last run
+    await rebuildCandles(pool, { from: fresh.lo, to: fresh.hi, markets: fresh.markets });
+    // Only after every resolution is written: a failed run is done again.
+    await pool.query('UPDATE candle_aggregation SET last_trade_id = $1, updated_at = NOW() WHERE id = 1', [fresh.max_id]);
+  } catch (e) {
+    console.error('[candles] Error aggregating:', e.message);
+  } finally {
+    candlesRunning = false;
   }
 }
 
@@ -634,22 +673,22 @@ async function updateLeaderboard() {
 
   for (const period of periods) {
     try {
-      // Per-trader PnL approximation: signed cash-flow over the period, in
-      // USD. Negative for buys, positive for sells. Equals realized PnL when
-      // positions net to zero, otherwise reads as cost basis with wrong sign
-      // for open longs. Good enough for a beta leaderboard while we don't
-      // have a per-position cost-basis tracker — mark it as such in the UI.
-      //
-      // Per-market roundtrips are used to derive a directionally correct
-      // win/loss count: for each (trader, market) pair the cash-flow PnL is
-      // computed in isolation, and we count it as a "win" if positive and a
-      // "loss" if negative. This collapses partial fills into a single bucket
-      // per market which is a reasonable beta heuristic.
+      // Rows not rewritten by this run are traders with nothing in the window
+      // any more: removed below, so the daily/weekly boards never show stale rows.
+      const runAt = (await pool.query('SELECT NOW() AS t')).rows[0].t;
+      // This job owns volume, trade_count and which wallets are on the board.
+      // pnl and pnl_pct belong to the API's results job (api/src/services/
+      // accountResults.js: equity on the order book plus withdrawals minus
+      // deposits, every 10 minutes). The signed cash flow of taker fills that
+      // used to be written here as "PnL" was not profit (a wallet that sold
+      // more than it bought read as millions up), and the win/loss counts and
+      // best/worst trade derived from it were wrong with it. So a new wallet
+      // starts with all of them at 0, and on conflict they are left alone:
+      // writing them here would undo the API's figures every 5 minutes.
       await pool.query(
         `WITH per_market AS (
            SELECT taker AS address,
                   market_id,
-                  SUM(CASE WHEN side = 'buy' THEN -(price * size) ELSE price * size END)::numeric / ${priceScaleSql('market_id')} AS raw_pnl,
                   SUM(price * size)::numeric / ${priceScaleSql('market_id')} AS raw_vol,
                   COUNT(*) AS trade_count
            FROM trades
@@ -660,38 +699,37 @@ async function updateLeaderboard() {
              -- and would otherwise dominate the board; real wallets are kept.
              AND taker NOT LIKE '0x00000000000000000000000000000000000000%'
              AND LOWER(taker) <> ALL($4::text[])
+             -- Forfeited and excluded wallets (excluded_addresses) stay off the
+             -- board, as they do off the points: the two lists must agree.
+             AND LOWER(taker) NOT IN (SELECT address FROM excluded_addresses)
+             -- Same trades as points: a zero-rated market only from its relist
+             -- (before it, ARB traded at prices up to 1e10).
+             AND ${countedTradeSql('$5')}
            GROUP BY taker, market_id
          ),
          agg AS (
            SELECT address,
-                  SUM(raw_pnl) / $3::numeric AS pnl,
                   SUM(raw_vol) / $3::numeric AS volume,
-                  SUM(trade_count) AS trade_count,
-                  COUNT(*) FILTER (WHERE raw_pnl > 0) AS win_count,
-                  COUNT(*) FILTER (WHERE raw_pnl < 0) AS loss_count,
-                  COALESCE(MAX(raw_pnl) / $3::numeric, 0) AS best_trade,
-                  COALESCE(MIN(raw_pnl) / $3::numeric, 0) AS worst_trade
+                  SUM(trade_count) AS trade_count
            FROM per_market
            GROUP BY address
          )
          INSERT INTO leaderboard (
-           address, period, pnl, volume, trade_count,
-           win_count, loss_count, best_trade, worst_trade
+           address, period, volume, trade_count,
+           pnl, win_count, loss_count, best_trade, worst_trade
          )
-         SELECT address, $1 AS period, pnl, volume, trade_count,
-                win_count, loss_count, best_trade, worst_trade
+         SELECT address, $1 AS period, volume, trade_count,
+                0, 0, 0, 0, 0
          FROM agg
          ON CONFLICT (address, period) DO UPDATE SET
-           pnl         = EXCLUDED.pnl,
            volume      = EXCLUDED.volume,
            trade_count = EXCLUDED.trade_count,
-           win_count   = EXCLUDED.win_count,
-           loss_count  = EXCLUDED.loss_count,
-           best_trade  = EXCLUDED.best_trade,
-           worst_trade = EXCLUDED.worst_trade,
+           -- Always refreshed: the DELETE below removes every row this run did
+           -- not rewrite, by this column.
            updated_at  = NOW()`,
-        [period.name, period.interval, TRADE_USD_SCALE, BOT_ADDRESSES]
+        [period.name, period.interval, TRADE_USD_SCALE, BOT_ADDRESSES, POINTS_ZERO_MARKETS]
       );
+      await pool.query('DELETE FROM leaderboard WHERE period = $1 AND updated_at < $2', [period.name, runAt]);
       // Purge any previously-stored bot/system rows so the board reflects
       // only real traders going forward.
       await pool.query(
@@ -728,8 +766,19 @@ const POINTS_ZERO_MARKETS = (process.env.POINTS_ZERO_MARKETS ?? '5')
  *  POINTS_ZERO_MARKETS placeholder. */
 function countedTradeSql(zeroParam) {
   return `NOT EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))`;
+     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))${season1Freeze.tradeFilterSql(SEASON1_FREEZE_HEIGHT)}`;
 }
+// The Season 1 freeze (season1Freeze.js): from the block the reset notice
+// names, nothing earns Season 1 points. 0 = no freeze planned.
+const SEASON1_FREEZE_HEIGHT = season1Freeze.freezeHeight();
+const freeze = season1Freeze.createFreeze({
+  height: SEASON1_FREEZE_HEIGHT,
+  blockTimeMs: async (height) => {
+    const b = await rpc('eth_getBlockByNumber', ['0x' + height.toString(16), false]);
+    return b && b.timestamp ? Number(BigInt(b.timestamp)) * 1000 : null;
+  },
+});
+let freezeLogged = false;
 function pointsTier(total) {
   if (total >= 1_000_000) return 'Diamond';
   if (total >= 100_000) return 'Platinum';
@@ -853,7 +902,17 @@ async function awardPoints() {
     if (updated > 0) console.log(`[points] awarded trading points to ${updated} trader(s)`);
     // Bound the history table — it gets one row per active trader per run.
     // Balances live in points_balance; 30 days of event history is plenty.
-    await pool.query(`DELETE FROM points WHERE created_at < NOW() - interval '30 days'`).catch(() => {});
+    // Only the rows written every run: a bug bounty or a sprint prize is
+    // written once and is the only record of why it was given (the Season 2
+    // starting bonus reads the bounty rows). After the freeze nothing is
+    // pruned: what is there is the season's record.
+    const frozenAt = await freeze.at();
+    if (frozenAt == null) {
+      await pool.query(`DELETE FROM points WHERE created_at < NOW() - interval '30 days' AND point_type IN ('trading', 'referral', 'node')`).catch(() => {});
+    } else if (!freezeLogged) {
+      freezeLogged = true;
+      console.log(`[points] Season 1 is frozen at block ${SEASON1_FREEZE_HEIGHT} (${new Date(frozenAt).toISOString()}): later trades, sprint weeks, vault days and node days earn nothing`);
+    }
 
     await awardReferralPoints(season);
     await awardWeeklySprint(season);
@@ -971,6 +1030,8 @@ async function awardWeeklySprint(season) {
   try {
     const weekStart = lastCompletedWeekStartUtc();
     const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
+    // A week that ends after the Season 1 freeze is not awarded.
+    if (!season1Freeze.sprintWeekCounts(weekEnd.getTime(), await freeze.at())) return;
     const iso = weekStart.toISOString().slice(0, 10);
     const done = await pool.query(`SELECT 1 FROM weekly_sprint_awards WHERE week_start = $1 LIMIT 1`, [iso]);
     if (done.rowCount > 0) return;
@@ -1129,7 +1190,46 @@ function startBlockPolling() {
   blockPollTimer = setInterval(pollBlockNumber, BLOCK_POLL_MS);
 }
 
+// Block mode: one ingestion cycle (the switchover on the first start, then the
+// branch check and the new blocks). The cursor (indexer_state.last_block) is
+// the last ingested block, so the API's indexer-lag check measures ingestion.
+const BLOCK_SYNC_MS = Number(process.env.BLOCK_SYNC_MS || 1000);
+let blockSyncErrors = 0;
+let blockSyncTimer = null;
+
+async function blockCycle() {
+  try {
+    if (!(await blockIngestor.tip())) await blockIngestor.bootstrap();
+    const n = await blockIngestor.syncOnce();
+    if (blockSyncErrors > 0) console.log(`[blocks] ingesting again after ${blockSyncErrors} failed cycle(s)`);
+    blockSyncErrors = 0;
+    return n;
+  } catch (e) {
+    blockSyncErrors++;
+    if (blockSyncErrors === 1 || blockSyncErrors % 30 === 0) console.error(`[blocks] cycle failed (${blockSyncErrors}):`, e.message);
+    return 0;
+  }
+}
+
+function startBlockIngestion() {
+  console.log(`[blocks] trades from blocks via ${RPC_URL}, every ${BLOCK_SYNC_MS}ms`);
+  const loop = async () => {
+    await blockCycle();
+    blockSyncTimer = setTimeout(loop, BLOCK_SYNC_MS);
+  };
+  loop();
+}
+
+/** Push mode keeps no block hashes: a later block-mode start must run the switchover again. */
+async function forgetBlockHashes() {
+  const r = await pool.query(`SELECT to_regclass('trade_blocks') IS NOT NULL AS present`);
+  if (!r.rows[0].present) return;
+  const d = await pool.query('DELETE FROM trade_blocks');
+  if (d.rowCount > 0) console.log(`[indexer] push mode: forgot ${d.rowCount} block hashes of an earlier block-mode run`);
+}
+
 let tradeReportCount = 0;
+let tradeReportIgnored = 0;
 
 function startTradeReportServer() {
   const server = http.createServer(async (req, res) => {
@@ -1144,6 +1244,16 @@ function startTradeReportServer() {
       }
       let body = '';
       req.on('data', c => body += c);
+      if (FROM_BLOCKS) {
+        // Trades come from the blocks: accept the report and store nothing, so
+        // the api and bots keep working unchanged.
+        req.on('end', () => {
+          tradeReportIgnored++;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, indexed: 0, source: 'blocks' }));
+        });
+        return;
+      }
       req.on('end', async () => {
         try {
           const trades = JSON.parse(body);
@@ -1172,14 +1282,18 @@ function startTradeReportServer() {
         }
       });
     } else if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200); res.end(JSON.stringify({ ok: true, trades: tradeReportCount }));
+      res.writeHead(200);
+      res.end(JSON.stringify(FROM_BLOCKS
+        ? { ok: blockSyncErrors < 30 && !blockIngestor.status().halted, source: 'blocks', reportsIgnored: tradeReportIgnored, ...blockIngestor.status() }
+        : { ok: true, trades: tradeReportCount }));
     } else {
       res.writeHead(404); res.end('not found');
     }
   });
   server.listen(REPORT_PORT, REPORT_HOST, () => {
-    console.log(`[indexer] Trade report server on http://${REPORT_HOST}:${REPORT_PORT}/trades`);
+    console.log(`[indexer] Trade report server on http://${REPORT_HOST}:${server.address().port}/trades${FROM_BLOCKS ? ' (block mode: reports are accepted and ignored)' : ''}`);
   });
+  return server;
 }
 
 // ---------------------------------------------------------------------------
@@ -1265,11 +1379,25 @@ async function indexVault() {
   try {
     const st = await pool.query('SELECT last_block FROM vault_index_state WHERE id = 1');
     let from = Number(st.rows[0]?.last_block || VAULT_DEPLOY_BLOCK) + 1;
-    const head = Number(BigInt(await rpc('eth_blockNumber', [])));
+    let head = Number(BigInt(await rpc('eth_blockNumber', [])));
+    // Block mode: read only up to the last ingested block (its hash is known,
+    // so a branch switch above it is undone with the trades: blocks.js).
+    if (FROM_BLOCKS) head = Math.min(head, (await blockIngestor.tip())?.number ?? -1);
     // Chunked so a long gap after downtime cannot blow the RPC's log limit.
     while (from <= head) {
       const to = Math.min(head, from + 4999);
-      const logs = await rpc('eth_getLogs', [{ address: VAULT_ADDRESS, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[VAULT_TOPICS.deposit, VAULT_TOPICS.withdraw]] }]).catch(() => []);
+      const getLogs = rpc('eth_getLogs', [{ address: VAULT_ADDRESS, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[VAULT_TOPICS.deposit, VAULT_TOPICS.withdraw]] }]);
+      // Block mode: an RPC error or a log from another branch leaves the cursor
+      // where it is (push mode keeps its old behaviour).
+      const logs = FROM_BLOCKS ? await getLogs : await getLogs.catch(() => []);
+      if (FROM_BLOCKS) {
+        let sameBranch = true;
+        for (const lg of logs || []) {
+          const h = await blockIngestor.hashAt(Number(BigInt(lg.blockNumber)));
+          if (h && lg.blockHash && h !== lg.blockHash) { sameBranch = false; break; }
+        }
+        if (!sameBranch) { console.warn(`[vault] logs ${from}-${to} come from another branch; reading again next run`); break; }
+      }
       for (const lg of logs || []) {
         const isDeposit = (lg.topics[0] || '').toLowerCase() === VAULT_TOPICS.deposit;
         const account = ('0x' + lg.topics[1].slice(26)).toLowerCase();
@@ -1322,8 +1450,10 @@ async function awardLpPoints(navH, totalShares) {
   if (totalShares <= 0 || navH <= 0) { await pool.query('UPDATE vault_index_state SET lp_points_at = NOW() WHERE id = 1'); return; }
   const st = await pool.query('SELECT lp_points_at FROM vault_index_state WHERE id = 1');
   const last = st.rows[0]?.lp_points_at ? new Date(st.rows[0].lp_points_at).getTime() : Date.now();
-  const days = Math.max(0, (Date.now() - last) / 86_400_000);
-  await pool.query('UPDATE vault_index_state SET lp_points_at = NOW() WHERE id = 1');
+  // Time in the vault counts up to now, or up to the Season 1 freeze if that came first.
+  const end = season1Freeze.accrualEndMs(Date.now(), await freeze.at());
+  const days = Math.max(0, (end - last) / 86_400_000);
+  await pool.query('UPDATE vault_index_state SET lp_points_at = GREATEST(COALESCE(lp_points_at, to_timestamp($1 / 1000.0)), to_timestamp($1 / 1000.0)) WHERE id = 1', [end]);
   if (days <= 0) return;
   const pricePerShare = navH / totalShares;
   // The network's own wallets (the protocol seed is the maker's) earn no LP points.
@@ -1365,10 +1495,18 @@ async function main() {
   await syncPriceScales();
   setInterval(syncPriceScales, 15_000);
 
-  await backfill();
-  
-  connectWebSocket();
-  startBlockPolling();
+  console.log(`[indexer] Trade source: ${TRADE_SOURCE}`);
+  if (FROM_BLOCKS) {
+    // The vault schema first: the block ingestor deletes vault events on a rewind.
+    await ensureVaultSchema().catch((e) => console.error('[vault] schema:', e.message));
+    await blockIngestor.ensureSchema();
+    startBlockIngestion();
+  } else {
+    await forgetBlockHashes().catch((e) => console.error('[indexer] block hashes:', e.message));
+    await backfill();
+    connectWebSocket();
+    startBlockPolling();
+  }
   startTradeReportServer();
   
   setInterval(aggregateCandles, 60_000);
@@ -1379,12 +1517,14 @@ async function main() {
   setInterval(synthesizeOracleCandles, 30_000);
 
   aggregateCandles();
-  updateLeaderboard();
-  ensurePointsSchema().then(() => awardPoints());
+  // The leaderboard reads excluded_addresses, which the points schema creates on a fresh database.
+  ensurePointsSchema().then(() => { updateLeaderboard(); awardPoints(); });
   ensureDailyMetricsSchema().then(() => snapshotDailyMetrics()).catch((e) => console.error('[metrics] schema:', e.message));
   setInterval(snapshotDailyMetrics, 300_000);
-  ensureVaultSchema().then(() => indexVault()).catch((e) => console.error('[vault] schema:', e.message));
-  setInterval(indexVault, 60_000);
+  // Block mode: the vault index takes turns with block ingestion (blocks.js).
+  const runVault = FROM_BLOCKS ? () => blockIngestor.exclusive(indexVault) : indexVault;
+  ensureVaultSchema().then(() => runVault()).catch((e) => console.error('[vault] schema:', e.message));
+  setInterval(runVault, 60_000);
 
   // Fire-and-forget historical backfill — don't block startup.
   // We delay 5s to let the API service finish its own oracle warmup.
@@ -1397,16 +1537,26 @@ async function main() {
   console.log('[indexer] Running. Candle aggregation 60s | oracle synth 30s | leaderboard 5m | points 5m.');
 }
 
-main().catch(e => {
-  console.error('[indexer] Fatal:', e);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(e => {
+    console.error('[indexer] Fatal:', e);
+    process.exit(1);
+  });
 
-process.on('SIGINT', async () => {
-  console.log('[indexer] Shutting down...');
-  if (blockPollTimer) clearInterval(blockPollTimer);
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  if (ws) { try { ws.close(); } catch (_) {} }
-  await pool.end();
-  process.exit(0);
-});
+  process.on('SIGINT', async () => {
+    console.log('[indexer] Shutting down...');
+    if (blockPollTimer) clearInterval(blockPollTimer);
+    if (blockSyncTimer) clearTimeout(blockSyncTimer);
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch (_) {} }
+    await pool.end();
+    process.exit(0);
+  });
+} else {
+  // Tests (test/blocks.test.js) drive single cycles against a scratch database.
+  module.exports = {
+    pool, blockIngestor, blockCycle, startTradeReportServer, processEvents, indexVault,
+    aggregateCandles, ensurePriceScaleSchema, ensureVaultSchema, forgetBlockHashes, TRADE_SOURCE,
+    awardPoints, awardLpPoints, ensurePointsSchema,
+  };
+}

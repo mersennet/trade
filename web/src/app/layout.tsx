@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import '@/shared/siteMenu.css';
 import Providers from '@/components/Providers';
 import Shell from '@/components/layout/Shell';
 import BottomBar from '@/components/layout/BottomBar';
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
     default: 'Mersennet Trade: Perpetuals on the Native On-Chain Order Book',
     template: '%s · Mersennet Trade',
   },
-  description: 'Trade perpetuals — MRSN, BTC, ETH, SOL and more — on Mersennet, the zero-knowledge L1 with a native on-chain order book and permissionless market listing. Atomic matching, testnet MRSN from the faucet.',
+  description: 'Trade perpetuals (MRSN, BTC, ETH, SOL and more) on Mersennet, the zero-knowledge L1 with a native on-chain order book and permissionless market listing. Atomic matching, testnet MRSN from the faucet.',
   applicationName: 'Mersennet Trade',
   keywords: ['Mersennet', 'MRSN', 'perpetuals', 'perps', 'DEX', 'DeFi', 'on-chain', 'derivatives', 'zero-knowledge', 'CLOB'],
   authors: [{ name: 'Mersennet' }],
@@ -70,7 +71,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
         <link rel="manifest" href="/manifest.json" />
-        <meta name="theme-color" content="#030604" />
+        <meta name="theme-color" content="#0c0e0d" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         {/* Fonts are self-hosted (public/fonts, variable woff2, latin): no third-party request on the critical path. */}

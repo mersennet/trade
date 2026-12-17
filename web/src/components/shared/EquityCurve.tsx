@@ -25,8 +25,10 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
         height,
         layout: {
           background: { color: 'transparent' },
-          textColor: 'rgba(255,255,255,0.4)',
-          fontSize: 10,
+          textColor: 'rgba(255,255,255,0.55)',
+          // Numbers in the mono face, at the 12 px floor of the rest of the page.
+          fontSize: 12,
+          fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, monospace',
         },
         grid: {
           vertLines: { color: 'rgba(255,255,255,0.03)' },
@@ -36,27 +38,48 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
           vertLine: { color: 'rgba(43,217,106,0.25)', labelBackgroundColor: '#101511' },
           horzLine: { color: 'rgba(43,217,106,0.25)', labelBackgroundColor: '#101511' },
         },
-        rightPriceScale: { borderColor: 'rgba(255,255,255,0.06)' },
+        // entireTextOnly: no label cut in half at the top or bottom edge.
+        rightPriceScale: { borderColor: 'rgba(255,255,255,0.06)', entireTextOnly: true },
         timeScale: { borderColor: 'rgba(255,255,255,0.06)' },
       });
       chart = c as unknown as typeof chart;
       chartRef.current = c;
 
-      const series = c.addSeries(LineSeries, {
-        color: data[data.length - 1].value >= 0 ? '#2bd96a' : '#ef4444',
+      const { points, bucket } = evenTimeSeries(data);
+      const lastValue = points[points.length - 1].value;
+      const axis = axisFormat(points.map((d) => d.value));
+      let series: { priceToCoordinate: (price: number) => number | null } | null = null;
+      const created = c.addSeries(LineSeries, {
+        color: lastValue >= 0 ? '#2bd96a' : '#ef4444',
         lineWidth: 2,
         crosshairMarkerRadius: 4,
-        priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+        priceFormat: {
+          type: 'custom',
+          minMove: 0.01,
+          formatter: (v: number) => axis.one(v),
+          // The label of the last value is drawn on the axis at the line's end. A
+          // grid label at about the same height showed through above and below
+          // it: that one grid label is left out (its grid line stays).
+          tickmarksFormatter: (prices: number[]) => {
+            const labels = axis.ticks(prices);
+            let lastY: number | null = null;
+            try { lastY = series ? series.priceToCoordinate(lastValue) : null; } catch { /* scale not ready */ }
+            if (lastY == null) return labels;
+            return labels.map((label, i) => {
+              let y: number | null = null;
+              try { y = series!.priceToCoordinate(prices[i]); } catch { /* keep the label */ }
+              return y != null && Math.abs(y - lastY!) < LABEL_CLEARANCE_PX ? '' : label;
+            });
+          },
+        },
       });
+      series = created as unknown as typeof series;
 
-      const deduped = data.reduce<{ time: number; value: number }[]>((acc, d) => {
-        if (acc.length === 0 || acc[acc.length - 1].time !== d.time) acc.push(d);
-        else acc[acc.length - 1] = d;
-        return acc;
-      }, []);
+      // Minutes and hours on the axis only when the whole curve spans less than a few days.
+      c.applyOptions({ timeScale: { timeVisible: bucket < 86400, secondsVisible: false } });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      series.setData(deduped as any);
+      created.setData(points as any);
       c.timeScale().fitContent();
 
       ro = new ResizeObserver(() => {
@@ -88,4 +111,65 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
   // The chart's height is held from the first paint: the canvas arrives after a
   // dynamic import and would otherwise push what is below it down.
   return <div ref={containerRef} className="w-full" style={{ height }} />;
+}
+
+// A 12 px label in its box is about 20 px tall: a grid label whose centre is
+// closer than this to the last value's centre would touch it.
+const LABEL_CLEARANCE_PX = 18;
+
+/**
+ * Numbers for the value axis: one unit for the whole axis (K, M or B once the
+ * values are large) and as many decimals as the grid values need, so "161.72K"
+ * and "161.73K" stay apart and a phone-width axis is not filled by
+ * "161724.99". `ticks` formats the grid labels together; `one` formats a
+ * single value (the last value's label, the crosshair) in the same unit.
+ */
+export function axisFormat(values: number[]): { one: (v: number) => string; ticks: (prices: number[]) => string[] } {
+  const peak = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const [unit, suffix] = peak >= 1e9 ? [1e9, 'B'] : peak >= 1e6 ? [1e6, 'M'] : peak >= 1e4 ? [1e3, 'K'] : [1, ''];
+  const text = (v: number, decimals: number) => {
+    const body = (Math.abs(v) / unit).toFixed(decimals);
+    if (Number(body) === 0) return '0';
+    return (v < 0 ? '-' : '') + body + suffix;
+  };
+  // Decimals of the last grid drawn: a single value is shown one digit finer.
+  let gridDecimals = unit === 1 ? 1 : 2;
+  return {
+    one: (v) => text(v, Math.min(gridDecimals + 1, 4)),
+    ticks: (prices) => {
+      // The fewest decimals that write every grid value exactly (a 2.5K step needs one: "7.5K", not "8K").
+      const exact = (d: number) => prices.every((p) => { const x = (Math.abs(p) / unit) * 10 ** d; return Math.abs(x - Math.round(x)) < 1e-6 * Math.max(1, x); });
+      let d = 0;
+      while (d < 4 && !exact(d)) d++;
+      gridDecimals = d;
+      return prices.map((p) => text(p, gridDecimals));
+    },
+  };
+}
+
+/**
+ * lightweight-charts spaces points evenly by index, not by time, so a burst of
+ * trades on one day took several tick positions that all read "8" (8 Oct) on
+ * the portfolio chart. One point per time bucket (a day; an hour or a minute
+ * for short curves), carrying the last value through quiet buckets, makes the
+ * spacing follow time and every axis label distinct. At most ~600 points.
+ */
+export function evenTimeSeries(data: { time: number; value: number }[]): { points: { time: number; value: number }[]; bucket: number } {
+  const sorted = [...data].sort((a, b) => a.time - b.time);
+  if (sorted.length < 2) return { points: sorted, bucket: 86400 };
+  const span = sorted[sorted.length - 1].time - sorted[0].time;
+  let bucket = span > 3 * 86400 ? 86400 : span > 6 * 3600 ? 3600 : 60;
+  while (span / bucket > 600) bucket *= 2;
+  const last = new Map<number, number>();
+  for (const d of sorted) last.set(d.time - (d.time % bucket), d.value); // the bucket's closing value
+  const first = sorted[0].time - (sorted[0].time % bucket);
+  const end = sorted[sorted.length - 1].time - (sorted[sorted.length - 1].time % bucket);
+  const points: { time: number; value: number }[] = [];
+  let value = sorted[0].value;
+  for (let t = first; t <= end; t += bucket) {
+    if (last.has(t)) value = last.get(t)!;
+    points.push({ time: t, value });
+  }
+  if (points.length < 2) return { points: sorted.filter((d, i, a) => i === 0 || d.time !== a[i - 1].time), bucket: 60 };
+  return { points, bucket };
 }

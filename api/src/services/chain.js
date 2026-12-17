@@ -62,7 +62,18 @@ const MARKETS = [
 ];
 
 /**
- * Sync MARKETS with `mersennet_orders_getMarkets`. Chain symbols are bare
+ * Every active market on the chain. Anyone can create one, under any name, so
+ * the lists, tickers and totals show only MARKETS (the ids in LISTED_IDS). This
+ * one is for what belongs to a wallet (positions, orders, fills, results) and for
+ * price scales: whoever holds a position in another market still sees it and can
+ * close it.
+ */
+const ALL_MARKETS = [...MARKETS];
+const LISTED_IDS = new Set(String(process.env.LISTED_MARKET_IDS || MARKETS.map((m) => m.id).join(','))
+  .split(',').map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x > 0));
+
+/**
+ * Sync the market lists with `mersennet_orders_getMarkets`. Chain symbols are bare
  * ("MRSN"); the UI convention is BASE/USD. Hex tick/lot sizes are decoded to
  * plain integers (chain units). On RPC failure the previous list is kept.
  */
@@ -76,12 +87,8 @@ async function refreshMarkets() {
     const toInt = (v) => {
       try { return Number(BigInt(v ?? '0x1')); } catch { return 1; }
     };
-    // Listings from automated end-to-end runs (symbols E2E<n>) are real
-    // on-chain markets but noise for traders; hide them from every list.
-    const hidden = new RegExp(process.env.HIDDEN_MARKET_PATTERN || '^E2E\\d*$', 'i');
     const mapped = live
       .filter((m) => (m.status ?? 'active') === 'active')
-      .filter((m) => !hidden.test(String(m.symbol || '')))
       .map((m) => {
         const base = String(m.symbol || `MKT${m.id}`).toUpperCase();
         return {
@@ -99,8 +106,9 @@ async function refreshMarkets() {
           priceScale: Math.max(1, toInt(m.priceScale ?? 1)),
         };
       });
-    MARKETS.length = 0;
-    MARKETS.push(...mapped);
+    ALL_MARKETS.splice(0, ALL_MARKETS.length, ...mapped);
+    const listed = mapped.filter((m) => LISTED_IDS.has(m.id));
+    if (listed.length) MARKETS.splice(0, MARKETS.length, ...listed);
   } catch (e) {
     console.warn('[chain] refreshMarkets failed (keeping previous list):', e.message);
   }
@@ -129,7 +137,12 @@ async function rpcCall(method, params = []) {
       signal: controller.signal,
     });
     const json = await res.json();
-    if (json.error) throw new Error(json.error.message || JSON.stringify(json.error));
+    if (json.error) {
+      const err = new Error(json.error.message || JSON.stringify(json.error));
+      err.rpcCode = json.error.code;
+      err.rpcData = json.error.data;
+      throw err;
+    }
     return json.result;
   } catch (e) {
     e.upstream = true;
@@ -139,10 +152,25 @@ async function rpcCall(method, params = []) {
   }
 }
 
+/** A reverted eth_call as geth reports it: JSON-RPC error 3, revert bytes in `error.data`. */
+function isRevertError(e) {
+  return !!e && e.rpcCode === 3 && typeof e.rpcData === 'string' && /^0x(?:[0-9a-fA-F]{2})*$/.test(e.rpcData);
+}
+
+// Nodes before the eth_call-errors release answer a reverted call with the
+// revert bytes as the result; later nodes answer JSON-RPC error 3 with the same
+// bytes in `error.data`. Both come back here as the result, so the readers
+// below see one shape on either node. Any other error (a halt, a timeout)
+// still throws.
 async function ethCall(data, from) {
   const callObj = { to: PRECOMPILE, data };
   if (from) callObj.from = from;
-  return rpcCall('eth_call', [callObj, 'latest']);
+  try {
+    return await rpcCall('eth_call', [callObj, 'latest']);
+  } catch (e) {
+    if (isRevertError(e)) return e.rpcData;
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -281,7 +309,7 @@ async function getWithdrawable(address) {
   const mm = Number(protocol?.maintenanceMarginBps || 0) / 10_000;
   let pnl = 0;
   let maintenance = 0;
-  for (const m of MARKETS) {
+  for (const m of ALL_MARKETS) {
     const pos = await getPosition(m.id, address);
     const size = Number(pos.size);
     if (!size) continue;
@@ -465,8 +493,10 @@ async function getMarkPrice(marketId) {
 // Markets with no external listing are priced off their own book, so a swept
 // or polluted book became "the price" (6 Oct: MRSN/USD shown at $16,472, and
 // bots quoting off this feed kept it there). Outside 0.3x-3x of the seed the
-// display falls back to the seed.
-const DISPLAY_REFERENCE_USD = { 1: 115, 5: 100 };
+// display falls back to the seed. ARB (5) has none since its relist at a
+// new price scale: it trades near $0.10 against its external reference, so
+// the old $100 seed showed a wrong "oracle" next to the real mark.
+const DISPLAY_REFERENCE_USD = { 1: 115 };
 
 /** Display-only price with age. Mersennet matches on-chain, so mid is never stale. */
 async function getOraclePriceForDisplay(marketId) {
@@ -493,26 +523,6 @@ async function isLiquidatable(marketId, address) {
 // Stats that came from the earlier contract-based vault/perp engine don't exist as
 // dedicated chain reads here; the indexer aggregates them from fills.
 async function getOpenInterest() { return '0'; }
-async function getInsuranceFundUsd() { return 0; }
-async function getPnlPoolUsd() { return 0; }
-async function getVaultTvlUsd() { return 0; }
-
-async function getMarketConfig(marketId) {
-  const m = MARKETS.find((x) => x.id === Number(marketId));
-  if (!m) return null;
-  return {
-    enabled: true,
-    initialMarginBps: Math.floor(10000 / m.maxLeverage),
-    maintenanceMarginBps: Math.floor(10000 / m.maxLeverage / 2),
-    takerFeeBps: 5,
-    makerFeeBps: 2,
-    liquidationFeeBps: 50,
-    fundingIntervalSec: 8 * 3600,
-    cumulativeFunding: '0',
-    lastFundingTime: 0,
-  };
-}
-
 // ---------------------------------------------------------------------
 // Order book — native on-chain CLOB via mersennet_orders_* RPC
 // ---------------------------------------------------------------------
@@ -718,6 +728,8 @@ async function observedBlockTime() {
 // Heights compiled into the node for chain 131071 rather than reported by
 // mersennet_orders_getProtocol's `switches`: without them the schedule (explorer
 // /upgrades, staking panel, alert reminders) showed nothing before these blocks.
+// They are the network's schedule, so they win over the height the API's own
+// node reports for the same key.
 const BUILTIN_SWITCHES = Number(process.env.CHAIN_ID || 131071) === 131071 ? {
   mrsnRepairHeight: 2324700,
   rejoinWindowHeight: 2554100,
@@ -727,6 +739,8 @@ const BUILTIN_SWITCHES = Number(process.env.CHAIN_ID || 131071) === 131071 ? {
   restartGraceHeight: 3720600,
   delegatorShareHeight: 3720600,
   timestampOrderHeight: 3720600,
+  // Release 0b3596d.
+  precompileRollbackHeight: 4567200,
 } : {};
 
 async function upcomingSwitches() {
@@ -753,8 +767,9 @@ async function upcomingSwitches() {
     securityForkHeight: 'Signature checks on every block, order price band',
     usdcMarginOffHeight: 'Test USDC stops counting as margin',
     markPriceHeight: 'Bounded mark price, circuit breaker; liquidations within 5% of the mark',
+    precompileRollbackHeight: 'Contract calls into the order-book and staking precompiles (release 0b3596d)',
   };
-  const all = { ...BUILTIN_SWITCHES, ...(p.switches || {}) };
+  const all = { ...(p.switches || {}), ...BUILTIN_SWITCHES };
   const vp = vset && vset.params;
   if (vp) for (const k of ['benchHeight', 'jailEscalationHeight', 'rewardsToOperatorHeight', 'maxValidatorsHeight', 'restartGraceHeight', 'delegatorShareHeight']) if (typeof vp[k] === 'number' && vp[k] > 0) all[k] = vp[k];
   const now = Date.now();
@@ -786,13 +801,13 @@ function toChainPrice(marketId, human) {
 
 /** Price scale of a market (1 when unknown). */
 function priceScaleOf(marketId) {
-  const m = MARKETS.find((x) => x.id === Number(marketId));
+  const m = ALL_MARKETS.find((x) => x.id === Number(marketId));
   return m && m.priceScale ? m.priceScale : 1;
 }
 
 /** SQL fragment: divide a chain price by its market's scale (`col` is the market_id column). */
 function priceScaleSql(col = 'market_id') {
-  const cases = MARKETS.filter((m) => m.priceScale && m.priceScale !== 1)
+  const cases = ALL_MARKETS.filter((m) => m.priceScale && m.priceScale !== 1)
     .map((m) => `WHEN ${Number(m.id)} THEN ${Number(m.priceScale)}`).join(' ');
   return cases ? `(CASE ${col} ${cases} ELSE 1 END)` : '1';
 }
@@ -808,6 +823,8 @@ function notionalSql(alias = 'trades') {
 
 module.exports = {
   MARKETS,
+  ALL_MARKETS,
+  refreshMarkets,
   priceScaleOf,
   priceScaleSql,
   notionalSql,
@@ -835,11 +852,7 @@ module.exports = {
   markFromBook,
   getOraclePriceForDisplay,
   getOpenInterest,
-  getInsuranceFundUsd,
-  getPnlPoolUsd,
-  getVaultTvlUsd,
   isLiquidatable,
-  getMarketConfig,
   getOnChainVotingPower,
   // Order book (on-chain CLOB)
   getOrderBook,

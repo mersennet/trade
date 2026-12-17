@@ -97,7 +97,7 @@ export default function WrongNetworkModal() {
           </div>
           <p className="text-[10.5px] text-dim leading-relaxed">
             Using Trust Wallet or another wallet without custom-network support?
-            Try MetaMask mobile, or a browser wallet on desktop — the connection
+            Try MetaMask mobile, or a browser wallet on desktop. The connection
             stays open while you switch.
           </p>
         </div>

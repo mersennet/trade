@@ -92,7 +92,7 @@ export default function OTCPage() {
         <div className="text-[12px] leading-relaxed">
           <span className="text-yellow font-semibold">Preview &middot; Not yet on-chain.</span>{' '}
           <span className="text-foreground/80">
-            OTC quotes and settlements are simulated for UX testing — no tokens move from your
+            OTC quotes and settlements are simulated for UX testing: no tokens move from your
             wallet when a quote is accepted.
           </span>
         </div>

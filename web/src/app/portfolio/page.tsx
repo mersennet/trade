@@ -1,31 +1,18 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { cn, formatNumber, formatPrice } from '@/lib/utils';
-import { useToast } from '@/components/shared/Toast';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { cn, formatNumber, formatPoints, formatPrice, formatUsd } from '@/lib/utils';
 import { useWallet } from '@/hooks/useWallet';
-import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker } from '@/lib/api';
+import { api, type PortfolioMarginData, type TraderProfile, type Market, type Ticker, type AccountSummary, type AccountHistory, type ResultPoint, type ResultRange, type Trade, walletFill } from '@/lib/api';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/stores/useStore';
 import TokenLogo from '@/components/TokenLogo';
 import EmptyState, { SkeletonRows } from '@/components/shared/EmptyState';
 import EquityCurve from '@/components/shared/EquityCurve';
-import { buildEquityCurve } from '@/lib/pnl';
+import { RESULT_RANGES, RESULT_TOOLTIP, formatReturn, formatSigned, historyStartText, periodResult, rangeCaption, rangeMs, returnOnDeposits } from '@/lib/pnl';
+import { useToast } from '@/components/shared/Toast';
 import { startPoll } from '@/lib/poll';
 import { readVault, type VaultOnChain } from '@/lib/makerVault';
-
-type MarginMode = 'cross' | 'isolated' | 'portfolio';
-
-// Spot-collateral haircut weights — must match the engine's HAIRCUTS map
-// (api/src/services/portfolioMargin.js). Unlisted assets default to 50%.
-const COLLATERAL_WEIGHTS: Record<string, number> = {
-  USDC: 100,
-  BTC: 85,
-  ETH: 80,
-  SOL: 70,
-  MRSN: 60,
-  ARB: 60,
-};
 
 function HealthGauge({ factor }: { factor: number }) {
   const f = typeof factor === 'number' && isFinite(factor) ? factor : 0;
@@ -33,7 +20,7 @@ function HealthGauge({ factor }: { factor: number }) {
   const pct = (clampedFactor / 5) * 100;
   const color = f >= 3 ? 'text-green' : f >= 1.5 ? 'text-yellow' : 'text-red';
   const bgColor = f >= 3 ? 'bg-green' : f >= 1.5 ? 'bg-yellow' : 'bg-red';
-  const status = f >= 3 ? 'Healthy' : f >= 1.5 ? 'Warning' : f > 0 ? 'At risk' : '—';
+  const status = f >= 3 ? 'Healthy' : f >= 1.5 ? 'Warning' : f > 0 ? 'At risk' : '-';
 
   return (
     <div className="flex items-center gap-4">
@@ -55,6 +42,32 @@ function HealthGauge({ factor }: { factor: number }) {
   );
 }
 
+// Fills export: built in the browser from GET /trades/user/:address, 500 rows a page.
+const EXPORT_PAGE = 500;
+const EXPORT_CAP = 10_000;
+
+/**
+ * The wallet's fills as CSV, newest first. Side is the wallet's own side
+ * (walletFill). Notional is price
+ * times size at the market's USD-quoted price. The API has no transaction hash
+ * for a fill, so the block is given instead. A capped file says so in its last line.
+ */
+function fillsCsv(address: string, fills: Trade[], symbols: Map<number, string>, capped: boolean): string {
+  const cell = (v: string | number) => { const t = String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const plain = (n: number) => (Number.isFinite(n) ? String(Number(n.toFixed(8))) : '');
+  const lines = ['Date (UTC),Market,Side,Price,Size,Notional (USD),Role,Block'];
+  for (const f of fills) {
+    const { side, role } = walletFill(f, address);
+    const when = new Date(f.time);
+    const date = Number.isNaN(when.getTime()) ? String(f.time) : when.toISOString().slice(0, 19).replace('T', ' ');
+    const price = Number(f.price);
+    const size = Number(f.size);
+    lines.push([date, symbols.get(Number(f.marketId)) ?? `Market ${f.marketId}`, side, plain(price), plain(size), plain(price * size), role, f.block].map(cell).join(','));
+  }
+  if (capped) lines.push(`Capped at ${EXPORT_CAP} rows: older fills are not in this file.`);
+  return lines.join('\n') + '\n';
+}
+
 function StatCard({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
   return (
     <div className="bg-surface border border-border rounded-xl p-3.5">
@@ -66,13 +79,57 @@ function StatCard({ label, value, valueClass }: { label: string; value: string; 
 
 export default function PortfolioPage() {
   const { address, isConnected, connect } = useWallet();
-  const { toast } = useToast();
   const [data, setData] = useState<PortfolioMarginData | null>(null);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<TraderProfile | null>(null);
+  const [summary, setSummary] = useState<AccountSummary | null>(null);
+  // The address whose summary call has answered or failed (the snapshot stands in only after that).
+  const [summaryDoneFor, setSummaryDoneFor] = useState<string | null>(null);
+  const [history, setHistory] = useState<AccountHistory | null>(null);
   const [vault, setVault] = useState<VaultOnChain | null>(null);
-  const marginMode = useStore((s) => s.marginMode);
-  const setMarginMode = useStore((s) => s.setMarginMode);
+  const [range, setRange] = useState<ResultRange>('all');
+  // null: idle; a number: fills read so far by a running export.
+  const [exporting, setExporting] = useState<number | null>(null);
+  const { toast } = useToast();
+
+  const exportFills = useCallback(async () => {
+    if (!address || exporting != null) return;
+    setExporting(0);
+    try {
+      const symbols = new Map<number, string>();
+      await api.getMarkets().then((r) => { for (const m of r.markets || []) symbols.set(m.id, m.symbol); }).catch(() => {});
+      const seen = new Set<string>();
+      const fills: Trade[] = [];
+      let capped = false;
+      for (let offset = 0; ; offset += EXPORT_PAGE) {
+        const page = (await api.getUserTrades(address, EXPORT_PAGE, offset)).trades || [];
+        // A fill stored while paging shifts the offsets by one: no row twice.
+        for (const f of page) { const id = String(f.id); if (!seen.has(id)) { seen.add(id); fills.push(f); } }
+        setExporting(Math.min(fills.length, EXPORT_CAP));
+        if (page.length < EXPORT_PAGE) break;
+        if (fills.length >= EXPORT_CAP) {
+          capped = fills.length > EXPORT_CAP
+            || ((await api.getUserTrades(address, 1, offset + EXPORT_PAGE).catch(() => ({ trades: [] as Trade[] }))).trades || []).length > 0;
+          break;
+        }
+      }
+      if (fills.length === 0) { toast('No fills to export yet', 'info'); return; }
+      const rows = fills.slice(0, EXPORT_CAP);
+      const url = URL.createObjectURL(new Blob([fillsCsv(address, rows, symbols, capped)], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mersennet-fills-${address.slice(0, 8).toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast(capped ? `Exported the newest ${EXPORT_CAP.toLocaleString('en-US')} fills (the file is capped there)` : `Exported ${rows.length.toLocaleString('en-US')} fills`, 'success');
+    } catch (e) {
+      toast(`Export failed: ${(e as Error).message || 'the fills could not be read'}`, 'error');
+    } finally {
+      setExporting(null);
+    }
+  }, [address, exporting, toast]);
 
   const refresh = useCallback(async () => {
     if (!address) return;
@@ -91,14 +148,38 @@ export default function PortfolioPage() {
     refresh();
     if (address) {
       api.getTraderProfile(address).then(setProfile).catch(() => {});
+      // The same call as the account page, so "Result" here is the number shown there.
+      api.getAccountSummary(address).then(setSummary).catch(() => {}).finally(() => setSummaryDoneFor(address));
+      api.getAccountHistory(address).then(setHistory).catch(() => {});
       return startPoll(refresh, 10000);
     }
   }, [refresh, address]);
 
-  const handleModeChange = (mode: MarginMode) => {
-    setMarginMode(mode);
-    toast(`Margin mode set to ${mode}`, 'info');
-  };
+  // Trading performance: the exchange result (equity on the order book plus
+  // withdrawals minus deposits). Live from the account summary; the hourly
+  // snapshots draw the line, and stand in for the figure if the summary fails.
+  const perf = useMemo(() => {
+    const mine = (a?: string | null) => !!a && !!address && a.toLowerCase() === address.toLowerCase();
+    const exchange = mine(summary?.address) ? summary?.products.find((p) => p.key === 'exchange') : undefined;
+    const recorded = mine(history?.address) ? history : null;
+    const live = exchange && exchange.mrsn != null ? exchange.mrsn : null;
+    // Until the summary has answered nothing is shown: the figure must not jump from
+    // the last snapshot (up to 10 minutes old) to the live one a moment later.
+    const fallback = summaryDoneFor === address ? recorded?.latest ?? null : null;
+    const result = live ?? fallback?.result ?? null;
+    const deposited = (live != null ? exchange?.detail?.deposited : undefined) ?? fallback?.deposited ?? null;
+    const points = recorded?.points ?? [];
+    // The line ends on the figure in the header: the live result is its last point.
+    let withLive: ResultPoint[] = points;
+    if (live != null && summary && points.length > 0) {
+      const at = new Date(summary.updatedAt).getTime();
+      const newest = Math.max(...points.map((pt) => new Date(pt.time).getTime()).filter(Number.isFinite));
+      if (Number.isFinite(at) && at > newest) withLive = [...points, { time: new Date(at).toISOString(), result: live }];
+    }
+    // The chosen range: the change since its start (all time: the result itself) and its line.
+    const ranged = periodResult(withLive, rangeMs(range));
+    return { result, returnPct: returnOnDeposits(result, deposited), points, ranged };
+  }, [summary, summaryDoneFor, history, address, range]);
 
   if (!isConnected) {
     return (
@@ -111,7 +192,7 @@ export default function PortfolioPage() {
           <div className="flex-1">
             <p className="text-sm text-foreground font-semibold">Connect a wallet to see your portfolio</p>
             <p className="text-xs text-dim mt-1 leading-relaxed">
-              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your equity curve — all read from the chain.
+              Equity, unrealized PnL, margin usage, open positions and orders, collateral by asset and your trading result, all read from the chain.
               New here? <Link href="/faucet" className="text-primary hover:underline">Claim testnet MRSN</Link>, deposit it as collateral from the account panel, and place a first order on <Link href="/trade" className="text-primary hover:underline">Trade</Link>.
             </p>
           </div>
@@ -137,19 +218,21 @@ export default function PortfolioPage() {
           <h1 className="page-title">Portfolio</h1>
           <p className="page-sub">Unified view of positions, collateral, and margin</p>
         </div>
-        <div className="flex items-center gap-px bg-background rounded-md border border-border overflow-hidden">
-          {(['cross', 'isolated', 'portfolio'] as const).map((mode) => (
-            <button
-              key={mode}
-              onClick={() => handleModeChange(mode)}
-              className={cn(
-                'px-3 py-1.5 text-[11.5px] font-medium transition-colors capitalize',
-                marginMode === mode
-                  ? 'bg-foreground/[0.07] text-foreground'
-                  : 'bg-surface-2 text-dim hover:text-foreground'
-              )}
-            >{mode}</button>
-          ))}
+        {/* The chain keeps one cross-margin account per wallet, in MRSN: every position
+            draws on the same collateral. There is no isolated or portfolio mode to pick. */}
+        <div className="flex items-center flex-wrap gap-2">
+          <button
+            onClick={exportFills}
+            disabled={exporting != null}
+            data-testid="export-fills"
+            title={`Your fills as a CSV file: date, market, side, price, size, notional, maker or taker. The newest ${EXPORT_CAP.toLocaleString('en-US')} at most.`}
+            className="px-3 py-1.5 text-xs font-medium text-foreground border border-border rounded-md bg-surface hover:border-primary transition-colors disabled:opacity-60"
+          >
+            {exporting == null ? 'Export CSV' : <>Reading fills <span className="font-mono">{exporting.toLocaleString('en-US')}</span></>}
+          </button>
+          <span className="px-3 py-1.5 text-xs font-medium text-dim border border-border rounded-md bg-surface-2" title="One cross-margin account per wallet, collateral in MRSN">
+            Cross margin · MRSN
+          </span>
         </div>
       </header>
 
@@ -189,32 +272,57 @@ export default function PortfolioPage() {
             </div>
           </div>
 
-          {/* Trading performance: realized cash-flow PnL curve + headline stats
-              from the indexer leaderboard (same model as the analytics page) */}
-          {profile && (profile.recentTrades?.length ?? 0) > 0 && (
-            <div className="bg-surface border border-border rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Trading Performance</h3>
-                <div className="flex items-center gap-4 text-[11px] font-mono">
-                  {(() => {
-                    const all = profile.stats?.['alltime'] || {};
-                    const pnl = Number(all.pnl ?? 0);
-                    const wins = Number(all.win_count ?? 0);
-                    const losses = Number(all.loss_count ?? 0);
-                    const decided = wins + losses;
-                    return (
-                      <>
-                        <span className="text-dim">Realized PnL <span className={cn('font-semibold', pnl >= 0 ? 'text-green' : 'text-red')}>{pnl >= 0 ? '+' : ''}{formatNumber(pnl, 2)}</span></span>
-                        <span className="text-dim">Win rate <span className="text-foreground">{decided > 0 ? `${Math.round((wins / decided) * 100)}%` : '—'}</span></span>
-                        <span className="text-dim">Volume <span className="text-foreground">{formatNumber(Number(all.volume ?? 0), 0)}</span></span>
-                      </>
-                    );
-                  })()}
+          {/* Trading performance: the exchange result, its return on deposits, and
+              the wallet's volume and trade count from the leaderboard. Shown once the
+              wallet has traded (only those wallets have a result history). */}
+          {(() => {
+            const all = (profile && profile.address.toLowerCase() === (address || '').toLowerCase() && profile.stats?.['alltime']) || null;
+            const trades = Number(all?.trade_count ?? 0);
+            if (perf.result == null || (trades <= 0 && perf.points.length === 0)) return null;
+            const { result, returnPct, points, ranged } = perf;
+            const change = ranged.value;
+            return (
+              <div className="bg-surface border border-border rounded-xl p-4" data-testid="trading-performance">
+                <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                  <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Trading Performance</h3>
+                  <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs">
+                    <span className="text-dim cursor-help" title={RESULT_TOOLTIP}>Result <span className={cn('font-mono font-semibold', result >= 0 ? 'text-green' : 'text-red')}>{formatSigned(result)} MRSN</span></span>
+                    <span className="text-dim cursor-help" title="The result as a percentage of everything you deposited">Return on deposits <span className={cn('font-mono', returnPct == null || returnPct === 0 ? 'text-foreground' : returnPct > 0 ? 'text-green' : 'text-red')}>{formatReturn(returnPct)}</span></span>
+                    <span className="text-dim" title="Notional traded at USD-quoted prices">Volume <span className="font-mono text-foreground">{formatUsd(Number(all?.volume ?? 0))}</span></span>
+                    <span className="text-dim">Trades <span className="font-mono text-foreground">{formatPoints(trades)}</span></span>
+                  </div>
                 </div>
+                <div className="flex items-center justify-between flex-wrap gap-x-4 gap-y-2 mb-2">
+                  <div className="flex items-center gap-1" role="group" aria-label="Range of the result chart">
+                    {RESULT_RANGES.map((r) => (
+                      <button
+                        key={r.key}
+                        onClick={() => setRange(r.key)}
+                        aria-pressed={range === r.key}
+                        data-testid={`range-${r.key}`}
+                        className={cn(
+                          'px-3 py-1 text-xs font-mono rounded-md border transition-colors',
+                          range === r.key ? 'bg-primary/10 text-primary border-primary/20' : 'text-dim border-transparent hover:text-muted'
+                        )}
+                      >{r.label}</button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-dim" data-testid="range-change">
+                    {rangeCaption(range, ranged)}{' '}
+                    <span className={cn('font-mono font-semibold', change == null || change === 0 ? 'text-foreground' : change > 0 ? 'text-green' : 'text-red')}>
+                      {formatSigned(change)}{change != null && ' MRSN'}
+                    </span>
+                  </p>
+                </div>
+                {ranged.curve.length >= 2 ? (
+                  <EquityCurve data={ranged.curve} height={160} />
+                ) : (
+                  <p className="text-xs text-dim py-6 text-center">{historyStartText(points)}</p>
+                )}
+                <p className="text-[10px] text-dim mt-2">{RESULT_TOOLTIP}</p>
               </div>
-              <EquityCurve data={buildEquityCurve(profile.recentTrades || [])} height={160} />
-            </div>
-          )}
+            );
+          })()}
 
           {/* Collateral Breakdown */}
           <div className="bg-surface border border-border rounded-xl overflow-hidden">
@@ -252,25 +360,6 @@ export default function PortfolioPage() {
                   </div>
                 </div>
               )}
-              <div className="p-4">
-                <h4 className="text-[10px] text-dim uppercase tracking-wider font-medium mb-3">Spot Holdings (with haircuts)</h4>
-                {data.spotBalances && Array.isArray(data.spotBalances) && data.spotBalances.length > 0 ? (
-                  <div className="space-y-2">
-                    {data.spotBalances.map((sb) => (
-                      <div key={sb.asset} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <TokenLogo symbol={sb.asset} size={18} />
-                          <span className="text-foreground font-medium">{sb.asset}</span>
-                          <span className="text-[10px] text-dim font-mono">({COLLATERAL_WEIGHTS[sb.asset] ?? 50}% weight)</span>
-                        </div>
-                        <span className="font-mono text-muted tabular-nums">{formatNumber(sb.available + sb.locked, 4)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-dim">No spot holdings</p>
-                )}
-              </div>
             </div>
           </div>
 
@@ -330,7 +419,7 @@ export default function PortfolioPage() {
                             {pnl >= 0 ? '+' : ''}{formatNumber(pnl)}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono text-dim tabular-nums">{formatNumber(p.margin ?? 0)}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-yellow tabular-nums">{p.liquidationPrice ? formatPrice(p.liquidationPrice) : '—'}</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-yellow tabular-nums">{p.liquidationPrice ? formatPrice(p.liquidationPrice) : '-'}</td>
                         </tr>
                       );
                     })}
@@ -385,7 +474,7 @@ function PortfolioPreview() {
     <div className="bg-surface border border-border rounded-xl overflow-hidden" data-testid="portfolio-preview">
       <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
         <h3 className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Live markets</h3>
-        <span className="text-[10px] text-dim font-mono">{loadingMarkets ? '—' : markets.length} perps · open interest {formatNumber(totalOi, 0)} · live</span>
+        <span className="text-[10px] text-dim font-mono">{loadingMarkets ? '-' : markets.length} perps · open interest {formatNumber(totalOi, 0)} · live</span>
       </div>
       <table className="w-full text-xs">
         <thead>
@@ -410,9 +499,9 @@ function PortfolioPreview() {
             return (
               <tr key={m.id} className="border-b border-border/40 last:border-0 hover:bg-surface-2/40">
                 <td className="px-4 py-2.5 font-mono text-foreground">{m.symbol}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '—'}</td>
-                <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell', chg >= 0 ? 'text-green' : 'text-red')}>{t ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '—'}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground/70 hidden md:table-cell">{t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '—'}</td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</td>
+                <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell', chg >= 0 ? 'text-green' : 'text-red')}>{t ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '-'}</td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground/70 hidden md:table-cell">{t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '-'}</td>
                 <td className="px-4 py-2.5 text-right font-mono text-foreground/70">{m.maxLeverage}×</td>
                 <td className="px-4 py-2.5 text-right">
                   <button onClick={() => { setMarket(m); router.push('/trade'); }} className="text-[10px] uppercase tracking-wider text-primary hover:underline">Trade</button>

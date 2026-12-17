@@ -40,20 +40,42 @@ router.get('/info', async (_req, res) => {
   });
 });
 
+// A yearly rate is only shown once the vault has this much history: a 9% week
+// compounded over a year reads as 9,000%, which says nothing about the vault.
+const APY_MIN_HISTORY_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+/**
+ * The performance fields of /vault/state.
+ *   return7d / return30d  share-price change over the window, in percent (as indexed)
+ *   apy7d / apy30d        null until the vault has APY_MIN_HISTORY_DAYS of history;
+ *                         then the window's return scaled to a year, not compounded
+ *                         (return x 365 / days). The keys stay for old clients.
+ * `firstEventAt`: time of the vault's first on-chain deposit, or null.
+ */
+function vaultPerformance(row, firstEventAt, now = Date.now()) {
+  const num = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) ? n : 0; };
+  const return7d = num(row && row.return_7d);
+  const return30d = num(row && row.return_30d);
+  const first = firstEventAt == null ? NaN : new Date(firstEventAt).getTime();
+  const historyDays = Number.isFinite(first) ? Math.max(0, (now - first) / DAY_MS) : 0;
+  const yearly = (ret, days) => (historyDays >= APY_MIN_HISTORY_DAYS ? Math.round(ret * (365 / days) * 1e6) / 1e6 : null);
+  return { apy7d: yearly(return7d, 7), apy30d: yearly(return30d, 30), return7d, return30d };
+}
+
 router.get('/state', async (req, res) => {
   try {
-    const state = await pool.query('SELECT * FROM vault_state WHERE id = 1');
+    const [state, first] = await Promise.all([
+      pool.query('SELECT * FROM vault_state WHERE id = 1'),
+      pool.query('SELECT MIN(created_at) AS at FROM vault_deposits WHERE tx_hash IS NOT NULL'),
+    ]);
     const s = state.rows[0];
-    if (!s) return res.json({ totalShares: 0, totalTvl: 0, totalPnl: 0, apy7d: 0, apy30d: 0, return7d: 0, return30d: 0, depositors: 0, updatedAt: null });
+    if (!s) return res.json({ totalShares: 0, totalTvl: 0, totalPnl: 0, apy7d: null, apy30d: null, return7d: 0, return30d: 0, depositors: 0, updatedAt: null });
     res.json({
       totalShares: Number(s.total_shares),
       totalTvl: Number(s.total_tvl),
       totalPnl: Number(s.total_pnl),
-      apy7d: Number(s.apy_7d),
-      apy30d: Number(s.apy_30d),
-      // Share-price change over the window, not annualised.
-      return7d: Number(s.return_7d ?? 0),
-      return30d: Number(s.return_30d ?? 0),
+      ...vaultPerformance(s, first.rows[0] && first.rows[0].at),
       depositors: s.depositors,
       updatedAt: s.updated_at,
     });
@@ -100,6 +122,6 @@ router.get('/user/:address', async (req, res) => {
   }
 });
 
-
-
 module.exports = router;
+module.exports.vaultPerformance = vaultPerformance;
+module.exports.APY_MIN_HISTORY_DAYS = APY_MIN_HISTORY_DAYS;

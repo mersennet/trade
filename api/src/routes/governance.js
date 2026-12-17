@@ -85,7 +85,7 @@ router.post('/proposals/:id/vote', async (req, res) => {
 
     const votingPower = await votingPowerOf(voter);
     if (votingPower <= 0) {
-      return res.status(400).json({ error: 'No voting power — delegate MRSN via the staking page first' });
+      return res.status(400).json({ error: 'No voting power: delegate MRSN via the staking page first' });
     }
 
     const existing = await pool.query(

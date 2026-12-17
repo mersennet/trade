@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useId, useSyncExternalStore } from 'react';
 import { AGENT_GAS_TOPUP_MRSN } from '@/lib/agent';
 import { startPoll } from '@/lib/poll';
 import { faucetUrl } from '@/lib/links';
@@ -14,6 +14,9 @@ import { playSound } from '@/lib/sounds';
 import { useTranslation } from '@/i18n';
 import { loadViewingKey, submitShieldedOrder, toChainUnits } from '@/lib/shielded';
 import { floorLots, splitWholeLots } from '@/lib/lots';
+import { getPriceScale } from '@/lib/priceScale';
+import OneClickOffer, { oneClickOfferDone, markOneClickOfferDone } from '@/components/trade/OneClickOffer';
+import OrderStatusLine, { orderClock, useOrderStatus, type OrderTracker } from '@/components/trade/OrderStatusLine';
 // Stop / Trailing / TWAP are client-side conditional orders (see
 // hooks/useConditionalOrders): armed here, watched in the browser, executed as
 // signed orders when they trigger — silently with one-click, otherwise with a
@@ -42,7 +45,7 @@ const SPOT_ORDER_TYPES = [
 const PERP_ORDER_TYPES = [
   ...SPOT_ORDER_TYPES,
   { value: 'stop', tKey: 'trade.stop', fallback: 'Stop' },
-  { value: 'trailing', tKey: 'trade.trailing', fallback: 'Trail' },
+  { value: 'trailing', tKey: 'trade.trailing', fallback: 'Trailing' },
   { value: 'scale', tKey: 'trade.scale', fallback: 'Scale' },
   { value: 'twap', tKey: 'trade.twap', fallback: 'TWAP' },
 ] as const;
@@ -53,9 +56,38 @@ const TWAP_DURATIONS: Array<{ value: string; label: string; ms: number }> = [
   { value: '4h', label: '4 hours', ms: 4 * 60 * 60_000 },
 ];
 const CONDITIONAL_TYPES = new Set(['stop', 'trailing', 'twap']);
+// The type row shows Limit, Market and one of these; "More" holds the other three.
+const SLOT_ORDER_TYPES = ['stop', 'trailing', 'scale', 'twap'] as const;
+type SlotOrderType = typeof SLOT_ORDER_TYPES[number];
+const isSlotType = (v: unknown): v is SlotOrderType => (SLOT_ORDER_TYPES as readonly unknown[]).includes(v);
+// Same choices as Settings; both write the store's one `slippage`.
+const SLIPPAGE_PRESETS = [0.1, 0.5, 1, 2];
+// Buttons in a clipped segmented group: the focus ring is drawn inside the button.
+const SEG_FOCUS = 'focus-visible:-outline-offset-2!';
+const subscribeNever = () => () => {};
 
-export default function TradeForm() {
+/**
+ * The order form. `variant="sheet"` is the phone bottom sheet over the chart or
+ * book: price and size side by side, a one-line summary and Place order, with
+ * leverage, TP/SL and the advanced settings behind "Options". Same state, same
+ * order path as the panel.
+ */
+export default function TradeForm({ variant = 'panel', onTicketLock }: {
+  variant?: 'panel' | 'sheet';
+  /** Told while the ticket is being confirmed or sent, when nothing around it should change it. */
+  onTicketLock?: (locked: boolean) => void;
+}) {
+  const compact = variant === 'sheet';
   const { market, trade, setTrade, skipConfirm, tickers, positions, oneClickEnabled, sessionKey } = useStore();
+  // Remembered choices are read after mount: the server render knows none of them.
+  const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
+  const storedSizeUnit = useStore((s) => s.sizeUnit);
+  const setSizeUnit = useStore((s) => s.setSizeUnit);
+  const sizeUnit: 'base' | 'usd' = mounted && storedSizeUnit === 'usd' ? 'usd' : 'base';
+  const storedSlot = useStore((s) => s.orderTypeSlot);
+  const setOrderTypeSlot = useStore((s) => s.setOrderTypeSlot);
+  const slippage = useStore((s) => s.slippage);
+  const setSlippage = useStore((s) => s.setSlippage);
   // Price inputs step by the market's tick ($0.01 on rescaled markets, $10 on BTC).
   const { step: priceStep, tick: priceTick } = useMarketTick(market);
   // "Place your first order" in the checklist prefilled a 1-unit market buy:
@@ -64,14 +96,15 @@ export default function TradeForm() {
   const formRef = useRef<HTMLDivElement | null>(null);
   const [formFlash, setFormFlash] = useState(false);
   useEffect(() => {
-    if (!firstOrderRequestTs) return;
+    // The sheet is opened by the person; it does not move or flash on its own.
+    if (!firstOrderRequestTs || compact) return;
     const t = setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setFormFlash(true);
       setTimeout(() => setFormFlash(false), 1600);
     }, 120);
     return () => clearTimeout(t);
-  }, [firstOrderRequestTs]);
+  }, [firstOrderRequestTs, compact]);
   const tradeMode = useStore((s) => s.tradeMode);
   const isSpot = tradeMode === 'spot';
   const halted = !isSpot && !!tickers[market.id]?.halted;
@@ -82,6 +115,7 @@ export default function TradeForm() {
   const collateral = useStore((s) => Number(s.wallet.collateral) || 0);
   const walletMrsn = useStore((s) => Number(s.wallet.balance || '0') / 1e18);
   const requestDeposit = useStore((s) => s.requestDeposit);
+  const requestConnect = useStore((s) => s.requestConnect);
   const faucetHref = faucetUrl(address);
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -110,6 +144,66 @@ export default function TradeForm() {
   const [twapDuration, setTwapDuration] = useState('15m');
   const [twapSlices, setTwapSlices] = useState('10');
   const [chaseReprices, setChaseReprices] = useState(0);
+  const [showLevHelp, setShowLevHelp] = useState(false);
+  const [showMoreTypes, setShowMoreTypes] = useState(false);
+  const [showSlippage, setShowSlippage] = useState(false);
+  const [slippageDraft, setSlippageDraft] = useState<string | null>(null);
+  // Sheet only: leverage, TP/SL and the advanced settings stay folded until asked for.
+  const [showMore, setShowMore] = useState(false);
+  const full = !compact || showMore;
+  // One-click trading is offered with the first order of a session (see OneClickOffer).
+  const [offerOneClick, setOfferOneClick] = useState(false);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (confirming) confirmRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [confirming]);
+  useEffect(() => {
+    onTicketLock?.(confirming || loading);
+  }, [confirming, loading, onTicketLock]);
+  // The form is mounted twice on some screens (phone sheet and desktop column).
+  const priceInputId = useId();
+  const moreTypesId = useId();
+  const sizeInputId = useId();
+  const slippageId = useId();
+  const moreOptionsId = useId();
+
+  // Limit price: prefilled from the book and kept on it until the user types a
+  // price or picks a book row (trade.priceFollow 'off'). By default a Long
+  // follows the best bid and a Short the best ask, so the order rests as a
+  // maker order; the Bid / Mid / Ask buttons choose another reference.
+  const bestBid = Number(tickers[market.id]?.bestBid) || 0;
+  const bestAsk = Number(tickers[market.id]?.bestAsk) || 0;
+  // Book prices are already on the tick: only float noise is trimmed.
+  const fmtBookPrice = (p: number) => String(Number(p.toFixed(8)));
+  const followedRef: 'bid' | 'mid' | 'ask' | null = trade.priceFollow === 'off'
+    ? null
+    : trade.priceFollow === 'auto' ? (trade.side === 'buy' ? 'bid' : 'ask') : trade.priceFollow;
+  const bookPrice = (ref: 'bid' | 'mid' | 'ask'): string => {
+    if (ref === 'bid') return bestBid > 0 ? fmtBookPrice(bestBid) : '';
+    if (ref === 'ask') return bestAsk > 0 ? fmtBookPrice(bestAsk) : '';
+    if (!(bestBid > 0 && bestAsk > 0)) return '';
+    // Mid, rounded to the market's tick (half a tick rounds up).
+    const mid = Math.round((bestBid + bestAsk) / 2 / priceTick + 1e-9) * priceTick;
+    return mid > 0 ? fmtBookPrice(mid) : '';
+  };
+  const followedPrice = followedRef ? bookPrice(followedRef) : '';
+  useEffect(() => {
+    if (trade.orderType !== 'limit' || !followedPrice) return;
+    // The ticket being confirmed or sent keeps the price it was shown with.
+    if (confirming || loading) return;
+    if (followedPrice !== trade.price) setTrade({ price: followedPrice });
+  }, [trade.orderType, trade.price, followedPrice, confirming, loading, setTrade]);
+  // A price the book filled in belongs to the limit ticket only: leaving Limit
+  // hands the other order types the empty price field they always had.
+  const prevOrderType = useRef(trade.orderType);
+  useEffect(() => {
+    const prev = prevOrderType.current;
+    prevOrderType.current = trade.orderType;
+    if (prev === 'limit' && trade.orderType !== 'limit' && trade.priceFollow !== 'off' && trade.price !== '') {
+      setTrade({ price: '' });
+    }
+  }, [trade.orderType, trade.priceFollow, trade.price, setTrade]);
+
   const currentPosition = useMemo(() => {
     return positions.find((p) => p.marketId === market.id);
   }, [positions, market.id]);
@@ -130,7 +224,7 @@ export default function TradeForm() {
 
   // Real fee tier from 30d volume — same source AccountPanel uses. Falls back
   // to the Base tier so the confirm sheet never shows a hardcoded stale rate.
-  const [feeRates, setFeeRates] = useState<{ maker: number; taker: number }>({ maker: 0, taker: 0.00035 });
+  const [feeRates, setFeeRates] = useState<{ maker: number; taker: number }>({ maker: 0, taker: 0 });
   // The testnet engine charges no maker/taker fee; the schedule is the planned
   // one. While feesCharged is false the estimate is 0 and the sheet says why.
   const [feesCharged, setFeesCharged] = useState(false);
@@ -189,20 +283,79 @@ export default function TradeForm() {
     return () => { alive = false; stop(); };
   }, []);
 
+  // Reference price for the ticket: limit → entered price; stop → trigger
+  // (or its limit); scale → midpoint of the ladder; market/trailing/TWAP →
+  // current mark. The summary and the dollar size field both use it.
+  const markNow = tickers[market.id]?.markPrice || 0;
+  const ticketEntered = trade.orderType === 'limit'
+    ? parseFloat(trade.price) || 0
+    : trade.orderType === 'stop'
+      ? (stopLimit ? parseFloat(trade.price) : parseFloat(triggerPrice)) || 0
+      : trade.orderType === 'scale'
+        ? ((parseFloat(scaleFrom) || 0) + (parseFloat(scaleTo) || 0)) / 2
+        : markNow;
+  // A size alone is enough for the summary: until a price is entered it is
+  // worked out at the market's mark price (and says so).
+  const ticketPrice = ticketEntered > 0 ? ticketEntered : markNow;
+  const ticketAtMark = !(ticketEntered > 0) && trade.orderType !== 'market' && trade.orderType !== 'trailing' && trade.orderType !== 'twap';
+
+  // Size typed in dollars. The form still holds the size in the base asset
+  // (whole lots): a typed amount is converted at the ticket's price, rounded
+  // down, and converted again as that price moves. `usdTyped` is null while the
+  // dollar figure is only a view of a size set some other way (percent buttons,
+  // Max, the calculator, the other copy of the form).
+  const [usdTyped, setUsdTyped] = useState<string | null>(null);
+  const usdDerivedSize = useRef<string | null>(null);
+  const usdToLots = (usd: string, price: number): string => {
+    const n = parseFloat(usd);
+    if (!(n > 0) || !(price > 0)) return '';
+    const lots = floorLots(n / price);
+    return Number(lots) > 0 ? lots : '';
+  };
+  useEffect(() => {
+    if (usdTyped === null) return;
+    if (trade.size !== usdDerivedSize.current) { setUsdTyped(null); return; }
+    // The ticket being confirmed or sent keeps the size it was shown with.
+    if (sizeUnit !== 'usd' || confirming || loading) return;
+    const next = usdToLots(usdTyped, ticketPrice);
+    if (next !== trade.size) { usdDerivedSize.current = next; setTrade({ size: next }); }
+  }, [usdTyped, trade.size, sizeUnit, ticketPrice, confirming, loading, setTrade]);
+  const usdFieldValue = usdTyped ?? (Number(trade.size) > 0 && ticketPrice > 0 ? (Number(trade.size) * ticketPrice).toFixed(2) : '');
+  const usdBelowOneLot = sizeUnit === 'usd' && usdTyped !== null && parseFloat(usdTyped) > 0 && ticketPrice > 0 && !(Number(trade.size) > 0);
+
+  // Market orders: the worst price the slippage tolerance allows. The same rule
+  // as the order path (lib/orderSigning marketableLimitPrice): through the best
+  // price on the other side by at least one tick, widened by the tolerance.
+  // Shown from the ticker; the order reads the book again when it is sent.
+  const [priceScale, setPriceScale] = useState(1);
+  useEffect(() => {
+    let alive = true;
+    getPriceScale(market.id).then((sc) => { if (alive) setPriceScale(sc); }).catch(() => {});
+    return () => { alive = false; };
+  }, [market.id]);
+  // What the order path uses: an unset (0) tolerance falls back to 1%.
+  const slippagePct = slippage || 1;
+  const worstPrice = (() => {
+    const slip = slippagePct / 100;
+    if (shieldedActive) return markNow > 0 ? markNow * (trade.side === 'buy' ? 1 + slip : 1 - slip) : 0;
+    const ref = (trade.side === 'buy' ? bestAsk : bestBid) || markNow;
+    if (!(ref > 0)) return 0;
+    const r = Number((ref * priceScale).toFixed(6));
+    return trade.side === 'buy'
+      ? Math.max(Math.ceil(r * (1 + slip)), Math.ceil(r) + 1) / priceScale
+      : Math.max(1, Math.min(Math.floor(r * (1 - slip)), Math.floor(r) - 1)) / priceScale;
+  })();
+
+  // Type row: Limit, Market and one more; the last pick from "More" keeps the slot.
+  const slotType: SlotOrderType = isSlotType(trade.orderType)
+    ? trade.orderType
+    : mounted && isSlotType(storedSlot) ? storedSlot : 'stop';
+
   const orderSummary = useMemo(() => {
-    const ticker = tickers[market.id];
-    // Reference price for the ticket: limit → entered price; stop → trigger
-    // (or its limit); scale → midpoint of the ladder; market/trailing/TWAP →
-    // current mark.
-    const price = trade.orderType === 'limit'
-      ? parseFloat(trade.price) || 0
-      : trade.orderType === 'stop'
-        ? (stopLimit ? parseFloat(trade.price) : parseFloat(triggerPrice)) || 0
-        : trade.orderType === 'scale'
-          ? ((parseFloat(scaleFrom) || 0) + (parseFloat(scaleTo) || 0)) / 2
-          : (ticker?.markPrice || 0);
+    const price = ticketPrice;
+    const atMark = ticketAtMark;
     const size = parseFloat(trade.size) || 0;
-    if (!price || !size) return null;
+    if (!(price > 0) || !(size > 0)) return null;
 
     const notional = price * size;
     const marginRequired = notional / trade.leverage;
@@ -227,20 +380,41 @@ export default function TradeForm() {
     const preSwitchOversized = !!protocol && !protocol.settlementActive && isConnected
       && notional > collateral * (10000 / imBps);
 
-    return { notional, marginRequired, liquidationPrice, fee, preSwitchOversized };
-  }, [tickers, market.id, trade, feeRates, feesCharged, stopLimit, triggerPrice, scaleFrom, scaleTo, protocol, collateral, isConnected]);
+    return { notional, marginRequired, liquidationPrice, fee, preSwitchOversized, atMark };
+  }, [ticketPrice, ticketAtMark, trade, feeRates, feesCharged, stopLimit, protocol, collateral, isConnected]);
+
+  const leverageHint = t('trade.leverageHint', `Sizes this order from your available balance. Every fill joins your one ${market.base} position, which shows its effective leverage.`);
 
   const calcSize = () => {
     const r = parseFloat(riskPct) / 100;
     const entry = parseFloat(calcEntry);
     const sl = parseFloat(calcSl);
-    if (!r || !entry || !sl || entry === sl) return '—';
+    if (!r || !entry || !sl || entry === sl) return '-';
     const riskPerUnit = Math.abs(entry - sl);
     // Sizes against real collateral only; an imaginary 10,000 MRSN account
     // produced sizes the chain could never fill.
-    if (!(collateral > 0)) return '—';
+    if (!(collateral > 0)) return '-';
     return floorLots(collateral * r / riskPerUnit);
   };
+
+  // The last order's life in blocks, shown above Place order (OrderStatusLine).
+  // It goes away when the form is edited again: a change of market, side,
+  // type, size, a typed price or one of the settings below. Not while an order
+  // is being confirmed or sent, and not for what the form changes by itself
+  // (the size it empties after a submit, a price that follows the book).
+  const orderStatus = useOrderStatus();
+  const clearOrderStatus = orderStatus.clear;
+  const formEdits = [
+    market.id, trade.side, trade.orderType, trade.size, trade.tif, trade.leverage, trade.reduceOnly, trade.tpEnabled,
+    trade.tpPrice, trade.slPrice, trade.priceFollow, trade.priceFollow === 'off' ? trade.price : '',
+    postOnly, expiry, chase, triggerPrice, stopLimit, trailPct, scaleFrom, scaleTo, scaleCount, twapDuration, twapSlices,
+  ].join('|');
+  const formEditsSeen = useRef<string | null>(formEdits);
+  useEffect(() => {
+    if (confirming || loading) { formEditsSeen.current = null; return; }
+    if (formEditsSeen.current === null) { formEditsSeen.current = formEdits; return; }
+    if (formEditsSeen.current !== formEdits) { formEditsSeen.current = formEdits; clearOrderStatus(); }
+  }, [formEdits, confirming, loading, clearOrderStatus]);
 
   const handleSubmit = async () => {
     if (!isConnected || !address) {
@@ -249,6 +423,10 @@ export default function TradeForm() {
     }
     if (!trade.price && trade.orderType === 'limit') {
       toast('Enter a price', 'error');
+      return;
+    }
+    if (usdBelowOneLot) {
+      toast(`${usdTyped} ${market.quote} is less than 1 ${market.base} at this price. The smallest order is 1 ${market.base}.`, 'error');
       return;
     }
     if (!trade.size) {
@@ -277,26 +455,26 @@ export default function TradeForm() {
       return;
     }
     if (!Number.isInteger(Number(trade.size))) {
-      toast(`Sizes are whole ${market.base} on this market (lot 1) — enter ${Math.floor(Number(trade.size)) || 1} or more whole units.`, 'error');
+      toast(`Sizes are whole ${market.base} on this market (lot 1). Enter ${Math.floor(Number(trade.size)) || 1} or more whole units.`, 'error');
       return;
     }
     const pieces = trade.orderType === 'twap' ? Math.floor(Number(twapSlices)) : trade.orderType === 'scale' ? Math.floor(Number(scaleCount)) : 1;
     if (pieces > 1 && Number(trade.size) < pieces) {
-      toast(`${trade.orderType === 'twap' ? 'A TWAP' : 'A ladder'} of ${pieces} orders needs at least ${pieces} ${market.base} — sizes are whole units.`, 'error');
+      toast(`${trade.orderType === 'twap' ? 'A TWAP' : 'A ladder'} of ${pieces} orders needs at least ${pieces} ${market.base} (sizes are whole units).`, 'error');
       return;
     }
     // The chain has no reduce-only flag: it is enforced at submission against
     // the live position, which only holds for orders that execute at once.
     const immediate = trade.orderType === 'market' || (trade.orderType === 'limit' && trade.tif !== 'gtc' && !chase);
     if (trade.reduceOnly && !immediate) {
-      toast('Reduce Only works with market orders and IOC/FOK limits — a resting or triggered order could open a position if yours closes first.', 'error');
+      toast('Reduce Only works with market orders and IOC/FOK limits: a resting or triggered order could open a position if yours closes first.', 'error');
       return;
     }
     const tpN = trade.tpEnabled ? Number(trade.tpPrice) || 0 : 0;
     const slN = trade.tpEnabled ? Number(trade.slPrice) || 0 : 0;
     if (tpN > 0 || slN > 0) {
       if (trade.orderType !== 'market' && trade.orderType !== 'limit') {
-        toast('TP/SL attaches to market and limit orders — for other order types, set it on the position once it opens.', 'error');
+        toast('TP/SL attaches to market and limit orders. For other order types, set it on the position once it opens.', 'error');
         return;
       }
       if (trade.reduceOnly) {
@@ -316,11 +494,16 @@ export default function TradeForm() {
     }
 
     const useOneClick = oneClickEnabled && !!sessionKey;
+    // First order of a session without one-click: offer it in the confirmation
+    // (or, when confirmations are skipped, in the form while the order goes out).
+    const offer = !useOneClick && !oneClickOfferDone();
     if (!skipConfirm && !useOneClick) {
       // Inline confirm sheet (see below) — never a native window.confirm popup.
+      setOfferOneClick(offer);
       setConfirming(true);
       return;
     }
+    if (offer) setOfferOneClick(true);
 
     await executeOrder(useOneClick);
   };
@@ -362,7 +545,7 @@ export default function TradeForm() {
         const resting = (o.orders || []).filter((ro) => !beforeIds.has(orderKey(ro)));
         const notify = useStore.getState().addNotification;
         if (filled > 0 && resting.length > 0) {
-          const msg = `Partially filled ${formatNumber(filled, 4)} ${market.base} — remainder resting @ ${price}`;
+          const msg = `Partially filled ${formatNumber(filled, 4)} ${market.base}, remainder resting @ ${price}`;
           toast(msg, 'success');
           notify('fill', 'Partial fill', `${market.symbol}: ${msg}`);
           return;
@@ -372,7 +555,7 @@ export default function TradeForm() {
           const requested = requestedSize ? Number(requestedSize) : 0;
           const shortfall = requested > 0 && filled < requested - 1e-9;
           const msg = shortfall
-            ? `Filled ${formatNumber(filled, 4)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} — book depth exhausted`
+            ? `Filled ${formatNumber(filled, 4)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} (book depth exhausted)`
             : `Filled ${formatNumber(filled, 4)} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''}`;
           toast(msg, shortfall ? 'warning' : 'success');
           notify('fill', `${isBuy ? 'Bought' : 'Sold'} ${market.base}`, `${market.symbol}: ${msg}`);
@@ -385,11 +568,14 @@ export default function TradeForm() {
       } catch { /* retry */ }
     }
     // Nothing changed after polling: an IOC/market order that crossed nothing.
-    toast('No fill — no liquidity within your slippage tolerance', 'warning');
+    toast('No fill: no liquidity within your slippage tolerance', 'warning');
     useStore.getState().addNotification('warning', 'No fill', `${market.symbol}: order crossed nothing within your slippage tolerance`);
   };
 
   const executeOrder = async (useOneClick: boolean) => {
+    // The click, for the status line under the form ("In block ... 1.8 s").
+    const clickedAt = orderClock();
+    let track: OrderTracker | null = null;
     setConfirming(false);
     if (!address) {
       toast('Connect wallet first', 'error');
@@ -450,7 +636,7 @@ export default function TradeForm() {
           const trig = Number(triggerPrice);
           const mark = tickers[market.id]?.markPrice || 0;
           if (mark && (isBuy ? trig <= mark : trig >= mark)) {
-            throw new Error(`A ${isBuy ? 'buy' : 'sell'} stop must be ${isBuy ? 'above' : 'below'} the current mark (${mark}) — use a limit order for the other direction.`);
+            throw new Error(`A ${isBuy ? 'buy' : 'sell'} stop must be ${isBuy ? 'above' : 'below'} the current mark (${mark}). Use a limit order for the other direction.`);
           }
           useStore.getState().addConditional({ ...base, kind: 'stop', triggerPrice: trig, limitPrice: stopLimit ? Number(trade.price) : null });
           toast(`${stopLimit ? 'Stop-limit' : 'Stop'} armed on ${market.symbol}: ${isBuy ? 'buy' : 'sell'} ${trade.size} when mark ${isBuy ? '≥' : '≤'} ${trig}`, 'success');
@@ -461,7 +647,7 @@ export default function TradeForm() {
           const d = TWAP_DURATIONS.find((x) => x.value === twapDuration) || TWAP_DURATIONS[1];
           const slices = Math.floor(Number(twapSlices));
           useStore.getState().addConditional({ ...base, kind: 'twap', slices, intervalMs: Math.floor(d.ms / slices), executed: 0, nextAt: Date.now() });
-          toast(`TWAP started on ${market.symbol}: ${trade.size} in ${slices} slices over ${d.label}${useOneClick ? '' : ' — each slice asks for a wallet signature; enable one-click to run silently'}`, 'success');
+          toast(`TWAP started on ${market.symbol}: ${trade.size} in ${slices} slices over ${d.label}${useOneClick ? '' : ' (each slice asks for a wallet signature; enable one-click to run silently)'}`, 'success');
         }
         if (!useOneClick) {
           useStore.getState().addNotification('info', 'Conditional order armed', 'Orders arm in this browser and fire while a Mersennet Trade tab is open. Enable one-click trading in Settings so they fire without a wallet popup.');
@@ -481,10 +667,10 @@ export default function TradeForm() {
         const scaleScale = await gps(market.id);
         const slices = splitWholeLots(total, n);
         if (slices.some((s) => s === 0)) {
-          toast(`A ladder of ${n} orders needs at least ${n} ${market.base} (sizes are whole units) — lower the order count or raise the size.`, 'error');
+          toast(`A ladder of ${n} orders needs at least ${n} ${market.base} (sizes are whole units). Lower the order count or raise the size.`, 'error');
           return;
         }
-        if (!useOneClick) toast(`Placing ${n} orders — your wallet will ask ${n} times (enable one-click to skip)`, 'info');
+        if (!useOneClick) toast(`Placing ${n} orders: your wallet will ask ${n} times (enable one-click to skip)`, 'info');
         let placed = 0;
         for (let i = 0; i < n; i++) {
           const px = roundToTick(lo + step * i, scaleScale); // the market's finest tick
@@ -520,7 +706,7 @@ export default function TradeForm() {
         // post-only order at the top of the book and re-pegs it on every move.
         if (trade.orderType === 'limit' && chase) {
           if (!useOneClick || !sessionKey) {
-            throw new Error('Chase orders need one-click trading (session key) — enable it in settings.');
+            throw new Error('Chase orders need one-click trading (session key). Enable it in settings.');
           }
           const chaseLots = Number(trade.size);
           if (!Number.isInteger(chaseLots) || chaseLots <= 0) {
@@ -555,6 +741,12 @@ export default function TradeForm() {
           setTrade({ size: '' });
           return;
         }
+        // One limit or market order, one transaction: the status line follows
+        // it from here (sent, in block, what it did). It only watches.
+        track = orderStatus.begin({
+          path: useOneClick ? 'oneClick' : 'wallet',
+          owner: orderOwner, marketId: market.id, base: market.base, isBuy: trade.side === 'buy', at: clickedAt,
+        });
         const ticker = tickers[market.id];
         let priceForOrder = trade.price;
         const { placeOrderOnChain, marketableLimitPrice } = await import('@/lib/orderSigning');
@@ -577,7 +769,7 @@ export default function TradeForm() {
         if (trade.reduceOnly) {
           const { livePositionSize } = await import('@/lib/positions');
           const live = await livePositionSize(orderOwner, market.id);
-          if (live === null) throw new Error('Could not read your position from the chain — try again.');
+          if (live === null) throw new Error('Could not read your position from the chain. Try again.');
           const reducible = trade.side === 'buy' ? -live : live;
           if (reducible <= 0) {
             throw new Error(`Reduce Only: there is no ${trade.side === 'buy' ? 'short' : 'long'} ${market.base} position to reduce.`);
@@ -623,7 +815,7 @@ export default function TradeForm() {
           }
         }
         try {
-          await placeOrderOnChain(provider, {
+          const placed = await placeOrderOnChain(provider, {
             marketId: market.id,
             isBuy: trade.side === 'buy',
             priceUsd: priceForOrder,
@@ -633,12 +825,14 @@ export default function TradeForm() {
               ? { postOnly, expireAtBlock: expireAtBlock || undefined }
               : undefined,
             sessionKey: useOneClick ? sessionKey || undefined : undefined,
+            onSent: track.sent,
           });
+          track.mined(placed);
         } catch (e) {
           useStore.getState().removePendingOrder(tempId);
           const msg = (e as Error).message || '';
           if (msg.includes('post-only')) {
-            throw new Error('Post-only order would cross the book — adjust your price or disable Post Only.');
+            throw new Error('Post-only order would cross the book. Adjust your price or disable Post Only.');
           }
           throw e;
         }
@@ -661,7 +855,7 @@ export default function TradeForm() {
             sl: slN > 0 ? String(slN) : null,
             ts: Date.now(),
           });
-          toast(`TP/SL set on ${market.symbol} — executes while this session is open`, 'info');
+          toast(`TP/SL set on ${market.symbol} (executes while this session is open)`, 'info');
         }
       }
       if (useStore.getState().soundEnabled) playSound('fill');
@@ -669,24 +863,306 @@ export default function TradeForm() {
     } catch (e) {
       const raw = (e as Error).message || '';
       const msg = useOneClick && /insufficient funds|insufficient balance for gas/i.test(raw)
-        ? `Your one-click agent key is out of gas — top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
+        ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
         : raw;
       toast(`Order failed: ${msg}`, 'error');
+      track?.failed(msg);
       if (useStore.getState().soundEnabled) playSound('alert');
     } finally {
       setLoading(false);
     }
   };
 
+  // The offer shown beside a skipped confirmation gives way once the key is live.
+  const oneClickLive = oneClickEnabled && !!sessionKey;
+  const offerAnswered = useRef(false);
+  useEffect(() => {
+    if (!offerOneClick || confirming || !oneClickLive || offerAnswered.current) return;
+    offerAnswered.current = true;
+    markOneClickOfferDone();
+    toast('One-click trading is on. Orders need no wallet signature now.', 'success');
+  }, [offerOneClick, confirming, oneClickLive, toast]);
+
+  // The fields below are laid out twice: stacked in the panel, and in the sheet
+  // with price and size side by side so more of the chart or book stays in view.
+  // Sheet: the empty size field names the largest size the balance allows.
+  const sizeHint = compact && isConnected ? (() => { const m = Number(floorLots(maxOrderSize(markNow))); return m > 0 ? String(m) : ''; })() : '';
+  const limitLabelRow = (
+    <>
+          <div className="mb-1.5 flex items-center gap-2">
+            <label className="label-caps" htmlFor={priceInputId}>{t('trade.price', 'Price')}</label>
+            {/* Bid / Mid / Ask: set the price from the book and keep it there
+                (the lit one is being followed) until a price is typed. */}
+            <div className="flex gap-px bg-background rounded border border-border overflow-hidden" role="group" aria-label="Set the price from the order book">
+              {(['bid', 'mid', 'ask'] as const).map((ref) => {
+                const px = bookPrice(ref);
+                const name = ref === 'bid' ? 'best bid' : ref === 'ask' ? 'best ask' : 'mid price';
+                return (
+                  <button
+                    key={ref} type="button" data-price-ref={ref}
+                    disabled={!px}
+                    aria-pressed={followedRef === ref}
+                    title={!px ? `No ${name} on the book right now` : followedRef === ref ? `Following the ${name}. Type a price to fix it.` : `Use the ${name} (${px}) and follow it`}
+                    onClick={() => setTrade({
+                      price: px,
+                      // The maker side of the book is the default: keep it "auto" so a
+                      // later Long/Short switch moves to the other side of the book.
+                      priceFollow: ref === (trade.side === 'buy' ? 'bid' : 'ask') ? 'auto' : ref,
+                    })}
+                    className={cn(
+                      'px-1.5 py-0.5 text-[10px] font-medium leading-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+                      followedRef === ref ? 'bg-primary/15 text-primary' : 'bg-surface-2 text-dim hover:text-foreground',
+                    )}
+                  >{ref === 'bid' ? 'Bid' : ref === 'mid' ? 'Mid' : 'Ask'}</button>
+                );
+              })}
+            </div>
+            {!compact && <span className="label-caps ml-auto">{market.quote}</span>}
+          </div>
+    </>
+  );
+  const limitInput = (
+    <>
+          <input
+            id={priceInputId} data-limit-price
+            type="number" value={trade.price} step={priceStep} inputMode="decimal"
+            aria-label={`Price (${market.quote})`}
+            onChange={(e) => setTrade({ price: e.target.value, priceFollow: 'off' })}
+            placeholder={priceTick < 1 ? (0).toFixed(Math.ceil(-Math.log10(priceTick))) : '0'}
+            className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
+          />
+    </>
+  );
+  const marketBox = (
+    <>
+          <div className="flex items-center px-3 py-2.5 bg-surface-2 border border-border rounded-lg">
+            <span className="text-[11px] text-dim">{t('trade.price', 'Price')}</span>
+            <span className="ml-auto text-sm font-mono text-foreground/60">{t('trade.market', 'Market')}</span>
+          </div>
+    </>
+  );
+  const slippageBlock = (
+    <>
+          {/* The tolerance a market order fills within, and the price that means
+              right now. "Change" writes the same setting as Settings. */}
+          <p
+            className="mt-1.5 text-[11px] leading-relaxed text-dim" data-testid="market-slippage"
+            title={`A market ${trade.side === 'buy' ? 'buy' : 'sell'} fills only at ${worstPrice > 0 ? formatPrice(worstPrice) : 'this price'} or better. With nothing on the book inside that, it returns "No fill". Worked out from the best ${trade.side === 'buy' ? 'ask' : 'bid'} now; the order reads the book again when it is sent.`}
+          >
+            Slippage{' '}
+            <button
+              type="button" data-slippage-change
+              onClick={() => setShowSlippage((v) => !v)}
+              aria-expanded={showSlippage}
+              aria-controls={slippageId}
+              aria-label={`Slippage tolerance ${slippagePct}%. Change it`}
+              className={cn(
+                'inline-flex items-center gap-px px-[3px] rounded border font-mono transition-colors',
+                showSlippage ? 'border-primary/50 text-primary' : 'border-border bg-surface-2 text-foreground hover:border-primary/40',
+              )}
+            >
+              {slippagePct}%
+              <svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden
+                className={cn('transition-transform', showSlippage && 'rotate-180')}><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            {worstPrice > 0 && <> · worst price <span className="font-mono text-foreground" data-worst-price>{formatPrice(worstPrice)}</span></>}
+          </p>
+          {showSlippage && (
+            <div id={slippageId} className="mt-1.5 flex items-stretch gap-1.5">
+              <div className="flex flex-1 gap-px bg-background rounded-md border border-border overflow-hidden" role="group" aria-label="Slippage tolerance">
+                {SLIPPAGE_PRESETS.map((v) => (
+                  <button
+                    key={v} type="button" data-slippage-preset={v}
+                    onClick={() => setSlippage(v)}
+                    aria-pressed={slippagePct === v}
+                    className={cn(
+                      'flex-1 py-1 text-[11px] font-mono font-medium transition-colors', SEG_FOCUS,
+                      slippagePct === v ? 'bg-foreground/[0.07] text-foreground' : 'bg-surface-2 text-dim hover:text-foreground',
+                    )}
+                  >{v}%</button>
+                ))}
+              </div>
+              <div className="relative w-[4.75rem] shrink-0">
+                <input
+                  type="number" data-slippage-input
+                  value={slippageDraft ?? String(slippagePct)} step="0.1" min="0.1" max="50" inputMode="decimal"
+                  aria-label="Slippage tolerance (%)"
+                  // Up to 50% as in Settings. An empty or zero field is not written:
+                  // the order path would read it as 1%.
+                  onChange={(e) => {
+                    setSlippageDraft(e.target.value);
+                    const n = parseFloat(e.target.value);
+                    if (n > 0) setSlippage(Math.min(50, n));
+                  }}
+                  onBlur={() => setSlippageDraft(null)}
+                  className="w-full h-full bg-surface-3 border border-border rounded-md pl-2 pr-5 py-1 text-[11px] text-foreground font-mono text-right outline-none focus:border-primary/60"
+                />
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-dim" aria-hidden>%</span>
+              </div>
+            </div>
+          )}
+          {showSlippage && slippagePct > 5 && (
+            <p className="mt-1 text-[11px] leading-snug text-yellow">A tolerance this wide can fill far from the price you see.</p>
+          )}
+    </>
+  );
+  const sizeLabelRow = (
+    <>
+        <div className="flex items-center gap-2 mb-1.5">
+          <label className="label-caps" htmlFor={sizeInputId}>{t('trade.size', 'Size')}</label>
+          <div className="flex gap-px bg-background rounded border border-border overflow-hidden" role="group" aria-label="Type the size in">
+            {(['base', 'usd'] as const).map((u) => (
+              <button
+                key={u} type="button" data-size-unit={u}
+                aria-pressed={sizeUnit === u}
+                title={u === 'base' ? `Type the size in ${market.base}` : `Type an amount in ${market.quote}: it is converted at the order's price and rounded down to whole ${market.base}`}
+                onClick={() => { setUsdTyped(null); setSizeUnit(u); }}
+                className={cn(
+                  'px-1.5 py-0.5 text-[10px] font-medium leading-none transition-colors', SEG_FOCUS,
+                  sizeUnit === u ? 'bg-primary/15 text-primary' : 'bg-surface-2 text-dim hover:text-foreground',
+                )}
+              >{u === 'base' ? market.base : market.quote}</button>
+            ))}
+          </div>
+          {!compact && (
+            <button onClick={() => setShowCalc(!showCalc)} aria-expanded={showCalc} className="ml-auto text-[10px] text-primary hover:text-primary-hover font-medium">
+              {showCalc ? 'Hide calc' : 'Size calc'}
+            </button>
+          )}
+        </div>
+    </>
+  );
+  const sizeInput = (
+    <>
+        {sizeUnit === 'usd' ? (
+          <input
+            id={sizeInputId} data-size-input="usd"
+            type="number" value={usdFieldValue} step="any" min={0} inputMode="decimal"
+            aria-label={`Size (${market.quote})`}
+            onChange={(e) => {
+              const v = e.target.value;
+              const next = usdToLots(v, ticketPrice);
+              usdDerivedSize.current = next;
+              setUsdTyped(v);
+              setTrade({ size: next });
+            }}
+            placeholder={sizeHint && ticketPrice > 0 ? `Max ${formatNumber(Number(sizeHint) * ticketPrice, 2)}` : '0.00'}
+            className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
+          />
+        ) : (
+          <input
+            id={sizeInputId} data-size-input="base"
+            type="number" value={trade.size} step={1} min={0} inputMode="numeric"
+            aria-label={`Size (${market.base})`}
+            onChange={(e) => setTrade({ size: e.target.value })}
+            placeholder={sizeHint ? `Max ${sizeHint}` : '0'}
+            className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
+          />
+        )}
+    </>
+  );
+  const sizeNotes = (
+    <>
+        {sizeUnit === 'base' && trade.size !== '' && !Number.isInteger(Number(trade.size)) && (
+          <p className="text-[10px] text-yellow mt-1">Sizes are whole {market.base} on this market (lot 1): {trade.size} would be refused.</p>
+        )}
+        {/* Dollar mode: the size the order will carry. */}
+        {sizeUnit === 'usd' && (
+          <p className={cn('text-[11px] leading-snug mt-1', usdBelowOneLot ? 'text-yellow' : 'text-dim')} data-testid="usd-size-result" aria-live="polite">
+            {!(ticketPrice > 0)
+              ? 'No price for this market yet.'
+              : usdBelowOneLot
+                ? <>Less than 1 {market.base} at {formatPrice(ticketPrice)}. The smallest order is 1 {market.base}.</>
+                : Number(trade.size) > 0
+                  ? <>Order size <span className="font-mono text-foreground">{trade.size} {market.base}</span> at {formatPrice(ticketPrice)}{usdTyped !== null && <>, rounded down to whole {market.base}</>}.</>
+                  : <>Converted at the order&apos;s price, rounded down to whole {market.base}.</>}
+          </p>
+        )}
+    </>
+  );
+  const availRow = (
+    <>
+        {/* Available balance + Max, on their own row so the label never wraps */}
+        {isConnected && (
+          <div className="flex items-center justify-between mt-1">
+            <span className="text-[10px] text-dim font-mono" title="Equity (collateral plus unrealized PnL) minus the initial margin your open positions hold">
+              Avail <span className="text-foreground/80">{formatNumber(availableMargin, 2)} MRSN</span>
+            </span>
+            <button
+              onClick={() => {
+                const size = maxOrderSize(tickers[market.id]?.markPrice || 0);
+                if (size > 0) setTrade({ size: floorLots(size) });
+              }}
+              className="text-[10px] text-primary hover:text-primary-hover font-medium"
+            >Max</button>
+          </div>
+        )}
+    </>
+  );
+  const presetsRow = (
+    <>
+        {/* Size % presets */}
+        <div className={cn('flex gap-px bg-background rounded-md border border-border overflow-hidden', compact ? 'flex-1 min-w-0' : 'mt-1.5')}>
+          {SIZE_PRESETS.map((pct) => {
+            const ticker = tickers[market.id];
+            const markPrice = ticker?.markPrice || 0;
+            return (
+              <button
+                key={pct}
+                onClick={() => {
+                  const maxSize = maxOrderSize(markPrice);
+                  if (maxSize > 0) setTrade({ size: floorLots(maxSize * pct / 100) });
+                }}
+                className={cn('flex-1 py-1 text-[10.5px] font-medium bg-surface-2 text-dim hover:text-foreground transition-colors', SEG_FOCUS)}
+              >{pct}%</button>
+            );
+          })}
+        </div>
+    </>
+  );
+  const optionsButton = (
+    <button
+      type="button" data-more-options
+      onClick={() => setShowMore((v) => !v)}
+      aria-expanded={showMore}
+      aria-controls={moreOptionsId}
+      aria-label={`${showMore ? 'Fewer' : 'More'} options: leverage, take profit and stop loss, time in force`}
+      className={cn(
+        'shrink-0 inline-flex items-center gap-1 px-2 rounded-md border text-[11px] font-medium whitespace-nowrap transition-colors',
+        showMore ? 'border-primary/50 text-primary' : 'border-border bg-surface-2 text-dim hover:text-foreground',
+      )}
+    >
+      {!isSpot && <span className="font-mono text-foreground">{Math.min(trade.leverage, market.maxLeverage)}×</span>}
+      Options
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden
+        className={cn('transition-transform', showMore && 'rotate-180')}><polyline points="6 9 12 15 18 9" /></svg>
+    </button>
+  );
+  const twoCol = compact && (trade.orderType === 'limit' || trade.orderType === 'market');
+
   return (
-    <div ref={formRef} data-trade-form className={cn('relative bg-surface border border-border rounded-xl md:border-0 md:rounded-none p-2.5 md:p-3 xl:p-3.5 flex flex-col gap-2 overflow-hidden shrink-0 transition-shadow duration-500', formFlash && 'ring-2 ring-primary/70 ring-inset')}>
+    <div
+      ref={formRef} data-trade-form data-variant={variant}
+      // Enter on a focused button presses that button. Without this the global
+      // "Enter submits the order" shortcut (shared/ShortcutHelp) takes the key
+      // from every button in the form and clicks Place order instead.
+      onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'BUTTON') e.stopPropagation(); }}
+      className={cn(
+      // overflow-clip, not hidden: a hidden box is its own scroll container and
+      // would pin the sticky submit bar to the form instead of the panel.
+      'relative bg-surface p-2.5 md:p-3 xl:p-3.5 flex flex-col gap-2 overflow-clip shrink-0 transition-shadow duration-500',
+      !compact && 'border border-border rounded-xl md:border-0 md:rounded-none',
+      formFlash && 'ring-2 ring-primary/70 ring-inset',
+    )}>
       {/* Inline order confirmation — replaces the native window.confirm popup.
           Shows the full order ticket and keeps the user in the terminal. */}
       {confirming && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-background/85 backdrop-blur-sm p-4">
-          <div className="w-full max-w-[260px] bg-surface border border-border rounded-xl p-4 shadow-2xl">
-            <p className="text-[13px] font-semibold text-foreground mb-3">Confirm Order</p>
-            <div className="space-y-1.5 text-[11px] font-mono">
+        // Panel: a card over the form. Sheet: the confirmation takes the form's
+        // place (a card centred over a short scrolling form could be cut off).
+        <div className={compact ? '' : 'absolute inset-0 z-40 flex items-center justify-center bg-background/85 backdrop-blur-sm p-4'}>
+          <div ref={confirmRef} data-testid="order-confirm" className={cn('w-full bg-surface', !compact && 'max-w-[260px] border border-border rounded-xl p-4 shadow-2xl')}>
+            <p className={cn('text-[13px] font-semibold text-foreground', compact ? 'mb-1.5' : 'mb-3')}>Confirm Order</p>
+            <div className={cn('text-[11px] font-mono', compact ? 'grid grid-cols-2 gap-x-5 gap-y-1' : 'space-y-1.5')}>
               <div className="flex justify-between">
                 <span className="text-dim">Side</span>
                 <span className={trade.side === 'buy' ? 'text-green font-semibold' : 'text-red font-semibold'}>
@@ -697,20 +1173,20 @@ export default function TradeForm() {
                 <span className="text-dim">Market</span>
                 <span className="text-foreground">{market.base}/{market.quote}</span>
               </div>
-              <div className="flex justify-between">
+              <div className={cn('flex justify-between gap-3', compact && 'col-span-2')}>
                 <span className="text-dim">Type</span>
                 <span className="text-foreground capitalize">
                   {trade.orderType === 'stop' ? (stopLimit ? 'Stop-limit' : 'Stop') : trade.orderType === 'trailing' ? 'Trailing stop' : trade.orderType}
                   {trade.orderType === 'limit' ? ` · ${trade.tif.toUpperCase()}` : trade.orderType === 'market' ? ' · immediate or cancel' : trade.orderType === 'scale' ? ` · ${scaleCount} × GTC` : trade.orderType === 'twap' ? ` · ${twapSlices} slices / ${TWAP_DURATIONS.find((d) => d.value === twapDuration)?.label}` : ' · client-side trigger'}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className={cn('flex justify-between gap-3', compact && 'col-span-2')}>
                 <span className="text-dim">{trade.orderType === 'stop' ? 'Trigger' : trade.orderType === 'trailing' ? 'Trail' : trade.orderType === 'scale' ? 'Range' : 'Price'}</span>
                 <span className="text-foreground">
                   {trade.orderType === 'market' || trade.orderType === 'twap' ? 'Market'
                     : trade.orderType === 'stop' ? `${triggerPrice}${stopLimit ? ` → limit ${trade.price}` : ' → market'}`
                     : trade.orderType === 'trailing' ? `${trailPct}% from extreme`
-                    : trade.orderType === 'scale' ? `${scaleFrom} – ${scaleTo}`
+                    : trade.orderType === 'scale' ? `${scaleFrom} - ${scaleTo}`
                     : trade.price}
                 </span>
               </div>
@@ -725,19 +1201,29 @@ export default function TradeForm() {
                 </div>
               )}
               {orderSummary && (
-                <div className="flex justify-between pt-1.5 border-t border-border/50" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee; the planned schedule starts at 0% maker / 0.035% taker'}>
-                  <span className="text-dim">{feesCharged ? 'Est. Fee' : 'Fee (testnet)'}</span>
-                  <span className="text-foreground">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0 — no trading fees on testnet'}</span>
+                <div className={cn('flex justify-between gap-3 pt-1.5 border-t border-border/50', compact && 'col-span-2')} title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee'}>
+                  <span className="text-dim shrink-0">{feesCharged ? 'Est. Fee' : 'Fee'}</span>
+                  <span className="text-foreground text-right">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0 (testnet)'}</span>
                 </div>
               )}
             </div>
-            <div className="flex gap-2 mt-4">
+            {offerOneClick && (
+              <div className={compact ? 'mt-2' : 'mt-3'}>
+                <OneClickOffer onDismiss={() => setOfferOneClick(false)} />
+              </div>
+            )}
+            <div className={cn('flex gap-2', compact ? 'sticky bottom-0 z-10 bg-surface mt-1.5 pt-2 pb-2.5 -mb-2.5' : 'mt-4')}>
               <button
-                onClick={() => setConfirming(false)}
+                onClick={() => { setConfirming(false); setOfferOneClick(false); }}
                 className="flex-1 py-2 rounded-md bg-surface-2 border border-border text-[12px] font-medium text-dim hover:text-foreground transition-colors"
               >Cancel</button>
               <button
-                onClick={() => void executeOrder(oneClickEnabled && !!sessionKey)}
+                data-confirm-order
+                onClick={() => {
+                  // Seen and passed over: not offered again this session.
+                  if (offerOneClick) { markOneClickOfferDone(); setOfferOneClick(false); }
+                  void executeOrder(oneClickEnabled && !!sessionKey);
+                }}
                 className={cn(
                   'flex-1 py-2 rounded-md text-[12px] font-semibold text-white transition-colors',
                   trade.side === 'buy' ? 'bg-green hover:bg-green/90' : 'bg-red hover:bg-red/90'
@@ -748,10 +1234,13 @@ export default function TradeForm() {
         </div>
       )}
 
+      <div className={compact && confirming ? 'hidden' : 'contents'}>
       {/* Side toggle. Parent uses background color + gap-px so the 1px gap
           reads as a thin dark divider between cells. */}
       {/* Side toggle — phosphor: the active side is a solid block with dark
           text, the inactive side stays an outlined ghost. */}
+      {/* The sheet carries its own Long / Short switch in its header. */}
+      {!compact && (
       <div className="flex gap-px bg-background overflow-hidden border border-border">
         <button
           onClick={() => setTrade({ side: 'buy' })}
@@ -772,9 +1261,10 @@ export default function TradeForm() {
           )}
         >{isSpot ? t('trade.sell', 'Sell') : t('trade.short', 'Short')}</button>
       </div>
+      )}
 
       {/* Cross/Isolated + Leverage chip on one compact row (perps only) */}
-      {!isSpot && (
+      {!isSpot && !compact && (
         <div className="flex items-center gap-1 text-[11px] flex-wrap">
           <span
             className="px-2 py-1 font-medium bg-surface-2 border border-border rounded-md text-foreground shrink-0"
@@ -792,16 +1282,15 @@ export default function TradeForm() {
 
       {/* Order type. Stop / Trail / TWAP arm client-side and fire as signed
           orders; Scale places its ladder now. Spot keeps Limit / Market. */}
-      <div className="relative">
-        {/* Two types → one row; six → a 3×2 grid so labels never collide in the 280 px column. */}
-        <div className={cn('gap-px bg-background rounded-md border border-border overflow-hidden', isSpot ? 'flex' : 'grid grid-cols-3')}>
-          {(isSpot ? SPOT_ORDER_TYPES : PERP_ORDER_TYPES).map((ot) => (
+      {isSpot ? (
+        <div className="flex gap-px bg-background rounded-md border border-border overflow-hidden">
+          {SPOT_ORDER_TYPES.map((ot) => (
             <button
               key={ot.value}
               onClick={() => setTrade({ orderType: ot.value as never })}
+              aria-pressed={trade.orderType === ot.value}
               className={cn(
-                'min-w-0 px-1 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap',
-                isSpot && 'basis-0 flex-1',
+                'min-w-0 basis-0 flex-1 px-1 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap', SEG_FOCUS,
                 trade.orderType === ot.value
                   ? 'bg-foreground/[0.07] text-foreground'
                   : 'bg-surface-2 text-dim hover:text-foreground'
@@ -809,7 +1298,60 @@ export default function TradeForm() {
             >{t(ot.tKey, ot.fallback)}</button>
           ))}
         </div>
-      </div>
+      ) : (
+        // One row: Limit, Market, a third type and "More", which holds the other
+        // three. A type picked from "More" takes the third slot and keeps it.
+        <div
+          className="bg-background rounded-md border border-border overflow-hidden"
+          onKeyDown={(e) => { if (e.key === 'Escape' && showMoreTypes) { e.stopPropagation(); setShowMoreTypes(false); } }}
+        >
+          <div className="grid grid-cols-4 gap-px" role="group" aria-label="Order type">
+            {PERP_ORDER_TYPES.filter((ot) => ot.value === 'limit' || ot.value === 'market' || ot.value === slotType).map((ot) => (
+              <button
+                key={ot.value} type="button" data-order-type={ot.value}
+                onClick={() => { setTrade({ orderType: ot.value as never }); setShowMoreTypes(false); }}
+                aria-pressed={trade.orderType === ot.value}
+                className={cn(
+                  'min-w-0 px-1 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap', SEG_FOCUS,
+                  trade.orderType === ot.value
+                    ? 'bg-foreground/[0.07] text-foreground'
+                    : 'bg-surface-2 text-dim hover:text-foreground'
+                )}
+              >{t(ot.tKey, ot.fallback)}</button>
+            ))}
+            <button
+              type="button" data-order-type-more
+              onClick={() => setShowMoreTypes((v) => !v)}
+              aria-expanded={showMoreTypes}
+              aria-controls={moreTypesId}
+              title="More order types"
+              className={cn(
+                'min-w-0 px-1 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1', SEG_FOCUS,
+                showMoreTypes ? 'bg-foreground/[0.07] text-foreground' : 'bg-surface-2 text-dim hover:text-foreground'
+              )}
+            >
+              More
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden
+                className={cn('transition-transform', showMoreTypes && 'rotate-180')}><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+          </div>
+          {showMoreTypes && (
+            <div id={moreTypesId} className="grid grid-cols-3 gap-px border-t border-background" role="group" aria-label="More order types">
+              {PERP_ORDER_TYPES.filter((ot) => isSlotType(ot.value) && ot.value !== slotType).map((ot) => (
+                <button
+                  key={ot.value} type="button" data-order-type={ot.value}
+                  onClick={() => {
+                    setTrade({ orderType: ot.value as never });
+                    if (isSlotType(ot.value)) setOrderTypeSlot(ot.value);
+                    setShowMoreTypes(false);
+                  }}
+                  className={cn('min-w-0 px-1 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap bg-surface-2 text-dim hover:text-foreground', SEG_FOCUS)}
+                >{t(ot.tKey, ot.fallback)}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Current position pill (only when there is one) */}
       {currentPosition && (
@@ -822,23 +1364,32 @@ export default function TradeForm() {
       )}
 
       {/* Price field */}
-      {trade.orderType === 'limit' && (
-        <div>
-          <label className="label-caps mb-1.5 flex justify-between"><span>{t('trade.price', 'Price')}</span><span>{market.quote}</span></label>
-          <input
-            type="number" value={trade.price} step={priceStep} inputMode="decimal"
-            aria-label={`Price (${market.quote})`}
-            onChange={(e) => setTrade({ price: e.target.value })}
-            placeholder={priceTick < 1 ? (0).toFixed(Math.ceil(-Math.log10(priceTick))) : '0'}
-            className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
-          />
-        </div>
-      )}
-      {trade.orderType === 'market' && (
-        <div className="flex items-center px-3 py-2.5 bg-surface-2 border border-border rounded-lg">
-          <span className="text-[11px] text-dim">{t('trade.price', 'Price')}</span>
-          <span className="ml-auto text-sm font-mono text-foreground/60">{t('trade.market', 'Market')}</span>
-        </div>
+      {twoCol ? (
+        <>
+          <div className="grid grid-cols-2 gap-2 items-end">
+            <div className="min-w-0">
+              {trade.orderType === 'limit' ? <>{limitLabelRow}{limitInput}</> : marketBox}
+            </div>
+            <div className="min-w-0">{sizeLabelRow}{sizeInput}</div>
+          </div>
+          {trade.orderType === 'market' && <div className="-mt-1.5">{slippageBlock}</div>}
+          <div className="-mt-1 empty:hidden">{sizeNotes}</div>
+        </>
+      ) : (
+        <>
+          {trade.orderType === 'limit' && (
+            <div>
+              {limitLabelRow}
+              {limitInput}
+            </div>
+          )}
+          {trade.orderType === 'market' && (
+            <div>
+              {marketBox}
+              {slippageBlock}
+            </div>
+          )}
+        </>
       )}
       {trade.orderType === 'stop' && (
         <div className="space-y-2">
@@ -857,7 +1408,7 @@ export default function TradeForm() {
               className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 transition-all" />
           )}
           <p className="text-[10px] text-dim leading-relaxed">
-            {trade.side === 'buy' ? 'Fires when the mark rises to the trigger' : 'Fires when the mark falls to the trigger'} — watched in this browser, signed by {oneClickEnabled && sessionKey ? 'your one-click key' : 'your wallet (a popup at trigger time; enable one-click to skip it)'}.
+            {trade.side === 'buy' ? 'Fires when the mark rises to the trigger' : 'Fires when the mark falls to the trigger'}. Watched in this browser, signed by {oneClickEnabled && sessionKey ? 'your one-click key' : 'your wallet (a popup at trigger time; enable one-click to skip it)'}.
           </p>
         </div>
       )}
@@ -876,7 +1427,7 @@ export default function TradeForm() {
           <p className="text-[10px] text-dim leading-relaxed">
             {trade.side === 'buy'
               ? `Tracks the lowest mark since armed and buys when the mark bounces ${trailPct || '…'}% above it`
-              : `Tracks the highest mark since armed and sells when the mark drops ${trailPct || '…'}% below it`} — watched in this browser while a tab is open.
+              : `Tracks the highest mark since armed and sells when the mark drops ${trailPct || '…'}% below it`}. Watched in this browser while a tab is open.
           </p>
         </div>
       )}
@@ -897,7 +1448,7 @@ export default function TradeForm() {
             </div>
           </div>
           <p className="text-[10px] text-dim leading-relaxed">
-            Places {scaleCount || 'N'} resting limit orders spread evenly across the range, the total size split equally. Placed now, on-chain{oneClickEnabled && sessionKey ? '' : ' — one wallet confirmation per order without one-click'}.
+            Places {scaleCount || 'N'} resting limit orders spread evenly across the range, the total size split equally. Placed now, on-chain{oneClickEnabled && sessionKey ? '' : ' (one wallet confirmation per order without one-click)'}.
           </p>
         </div>
       )}
@@ -916,65 +1467,30 @@ export default function TradeForm() {
             </div>
           </div>
           <p className="text-[10px] text-dim leading-relaxed">
-            Splits the size into {twapSlices || 'N'} market orders, one every {(() => { const d = TWAP_DURATIONS.find((x) => x.value === twapDuration); const n = Number(twapSlices) || 1; return d ? `${Math.max(1, Math.round(d.ms / n / 1000))} s` : '…'; })()} while this tab is open{oneClickEnabled && sessionKey ? '' : ' — each slice asks for a wallet signature without one-click'}.
+            Splits the size into {twapSlices || 'N'} market orders, one every {(() => { const d = TWAP_DURATIONS.find((x) => x.value === twapDuration); const n = Number(twapSlices) || 1; return d ? `${Math.max(1, Math.round(d.ms / n / 1000))} s` : '…'; })()} while this tab is open{oneClickEnabled && sessionKey ? '' : ' (each slice asks for a wallet signature without one-click)'}.
           </p>
         </div>
       )}
 
-      {/* Size */}
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <label className="label-caps">{t('trade.size', 'Size')} · {market.base}</label>
-          <button onClick={() => setShowCalc(!showCalc)} className="text-[10px] text-primary hover:text-primary-hover font-medium">
-            {showCalc ? 'Hide Calc' : 'Size Calc'}
-          </button>
+      {/* Size: typed in the base asset or in dollars (the toggle is remembered). */}
+      {compact ? (
+        <>
+          {!twoCol && <div>{sizeLabelRow}{sizeInput}{sizeNotes}</div>}
+          <div className="flex items-stretch gap-1.5">{presetsRow}{optionsButton}</div>
+          {full && isConnected && <div className="-mt-1">{availRow}</div>}
+        </>
+      ) : (
+        <div>
+          {sizeLabelRow}
+          {sizeInput}
+          {sizeNotes}
+          {availRow}
+          {presetsRow}
         </div>
-        <input
-          type="number" value={trade.size} step={1} min={0} inputMode="numeric"
-          aria-label={`Size (${market.base})`}
-          onChange={(e) => setTrade({ size: e.target.value })}
-          placeholder="0"
-          className="w-full bg-surface-3 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-dim font-mono outline-none focus:border-primary/60 focus:bg-surface-3 transition-all"
-        />
-        {trade.size !== '' && !Number.isInteger(Number(trade.size)) && (
-          <p className="text-[10px] text-yellow mt-1">Sizes are whole {market.base} on this market (lot 1) — {trade.size} would be refused.</p>
-        )}
-        {/* Available balance + Max, on their own row so the label never wraps */}
-        {isConnected && (
-          <div className="flex items-center justify-between mt-1">
-            <span className="text-[10px] text-dim font-mono" title="Equity (collateral plus unrealized PnL) minus the initial margin your open positions hold">
-              Avail <span className="text-foreground/80">{formatNumber(availableMargin, 2)} MRSN</span>
-            </span>
-            <button
-              onClick={() => {
-                const size = maxOrderSize(tickers[market.id]?.markPrice || 0);
-                if (size > 0) setTrade({ size: floorLots(size) });
-              }}
-              className="text-[10px] text-primary hover:text-primary-hover font-medium"
-            >Max</button>
-          </div>
-        )}
-        {/* Size % presets */}
-        <div className="flex gap-px bg-background rounded-md border border-border overflow-hidden mt-1.5">
-          {SIZE_PRESETS.map((pct) => {
-            const ticker = tickers[market.id];
-            const markPrice = ticker?.markPrice || 0;
-            return (
-              <button
-                key={pct}
-                onClick={() => {
-                  const maxSize = maxOrderSize(markPrice);
-                  if (maxSize > 0) setTrade({ size: floorLots(maxSize * pct / 100) });
-                }}
-                className="flex-1 py-1 text-[10.5px] font-medium bg-surface-2 text-dim hover:text-foreground transition-colors"
-              >{pct}%</button>
-            );
-          })}
-        </div>
-      </div>
+      )}
 
       {/* Position size calculator */}
-      {showCalc && (
+      {showCalc && full && (
         <div className="p-2.5 bg-surface-2 rounded-lg space-y-2 border border-border">
           <p className="text-[10px] text-dim uppercase tracking-wider font-semibold">Position Size Calculator</p>
           <div className="grid grid-cols-3 gap-2">
@@ -997,23 +1513,39 @@ export default function TradeForm() {
           <div className="flex items-center justify-between pt-1 border-t border-border/50">
             <span className="text-[11px] text-muted">Suggested size:</span>
             <button
-              onClick={() => { const s = calcSize(); if (s !== '—') setTrade({ size: s }); }}
+              onClick={() => { const s = calcSize(); if (s !== '-') setTrade({ size: s }); }}
               className="text-[11px] text-primary font-mono font-semibold hover:underline"
             >{calcSize()} {market.base}</button>
           </div>
         </div>
       )}
 
+      <div id={moreOptionsId} className="contents">
+
       {/* Divider */}
-      <div className="h-px bg-border" />
+      {full && <div className="h-px bg-border" />}
 
       {/* Leverage (perps only) */}
-      {!isSpot && (
+      {!isSpot && full && (
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="label-caps" title={market.marginEnforced ? 'Initial margin 10% of notional (10× max), maintenance 5%' : 'Max 10× from block 1,605,600 (10% initial margin). Until then the chain enforces no margin; the ticket keeps you inside the limit anyway.'}>
-              {t('trade.leverage', 'Leverage')} <span className="text-dim normal-case tracking-normal">· max {market.maxLeverage}×</span>
-            </label>
+            <span className="flex items-center gap-1.5">
+              <label className="label-caps" title={market.marginEnforced ? 'Initial margin 10% of notional (10× max), maintenance 5%' : 'Max 10× from block 1,605,600 (10% initial margin). Until then the chain enforces no margin; the ticket keeps you inside the limit anyway.'}>
+                {t('trade.leverage', 'Leverage')} <span className="text-dim normal-case tracking-normal">· max {market.maxLeverage}×</span>
+              </label>
+              <button
+                type="button" data-leverage-help
+                onClick={() => setShowLevHelp((v) => !v)}
+                aria-expanded={showLevHelp}
+                aria-label="What leverage does on this order"
+                title={leverageHint}
+                className={cn('shrink-0 transition-colors', showLevHelp ? 'text-primary' : 'text-dim hover:text-foreground')}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <circle cx="12" cy="12" r="10" /><line x1="12" y1="11" x2="12" y2="16" /><line x1="12" y1="7.5" x2="12" y2="7.5" />
+                </svg>
+              </button>
+            </span>
             <span className="text-xs font-mono font-bold text-primary-bright">{Math.min(trade.leverage, market.maxLeverage)}×</span>
           </div>
           {/* The slider runs on the same scale as the marks below it: piecewise
@@ -1046,13 +1578,15 @@ export default function TradeForm() {
               );
             })}
           </div>
-          <p className="mt-1 text-[10.5px] leading-snug text-dim">
-            {t('trade.leverageHint', `Sizes this order from your available balance. Every fill joins your one ${market.base} position, which shows its effective leverage.`)}
-          </p>
+          {showLevHelp && (
+            <p className="mt-1 text-[10.5px] leading-snug text-dim" data-testid="leverage-help">{leverageHint}</p>
+          )}
         </div>
       )}
 
-      {/* Everyday toggles stay visible; power settings collapse below. */}
+      {/* Everyday toggles stay visible; power settings collapse below. (In the
+          sheet a toggle that is on is never hidden.) */}
+      {(full || trade.tpEnabled || trade.reduceOnly) && (
       <div className="flex items-center gap-4 flex-wrap">
         {!isSpot && (
           <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer select-none"
@@ -1071,9 +1605,11 @@ export default function TradeForm() {
           </label>
         )}
       </div>
+      )}
 
       {/* Advanced: TIF, slippage, post-only, chase, on-chain expiry. Collapsed
           by default — the summary chip shows any non-default choices. */}
+      {full && (
       <div className="border border-border-subtle rounded-lg overflow-hidden">
         <button
           onClick={() => setShowAdvanced((v) => !v)}
@@ -1096,7 +1632,7 @@ export default function TradeForm() {
               <div className="flex flex-1 gap-px bg-background rounded-md border border-border overflow-hidden">
                 {(['gtc', 'ioc', 'fok'] as const).map((tifVal) => (
                   <button key={tifVal} onClick={() => setTrade({ tif: tifVal })}
-                    title={`${TIF_LABEL[tifVal].long} — ${TIF_LABEL[tifVal].help}`}
+                    title={`${TIF_LABEL[tifVal].long}: ${TIF_LABEL[tifVal].help}`}
                     aria-label={TIF_LABEL[tifVal].long}
                     className={cn(
                       'flex-1 py-1 text-[10.5px] font-medium uppercase tracking-wide transition-colors',
@@ -1110,7 +1646,7 @@ export default function TradeForm() {
                 className="px-2 py-1 bg-surface-2 rounded-md border border-border text-[10.5px] text-dim hover:text-foreground transition-colors font-mono whitespace-nowrap"
                 title="Slippage tolerance: click to change"
               >
-                Slip {useStore.getState().slippage}%
+                Slip {slippagePct}%
               </button>
             </div>
             <p className="text-[10px] text-dim leading-snug">
@@ -1132,7 +1668,7 @@ export default function TradeForm() {
                 )}
                   title={oneClickEnabled && sessionKey
                     ? 'Auto-reprice: keeps this order pegged to the top of the book (cancels + re-places via your one-click session key) until it fills'
-                    : 'Chase needs one-click trading — enable it in settings so reprices can sign without popups'}>
+                    : 'Chase needs one-click trading. Enable it in settings so reprices can sign without popups'}>
                   <input type="checkbox" checked={chase} disabled={!oneClickEnabled || !sessionKey}
                     onChange={(e) => setChase(e.target.checked)} className="accent-primary w-3.5 h-3.5 rounded" />
                   Chase
@@ -1156,6 +1692,8 @@ export default function TradeForm() {
             )}
           </div>
         )}
+      </div>
+      )}
       </div>
 
       {/* Active chase banner */}
@@ -1202,7 +1740,7 @@ export default function TradeForm() {
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary shrink-0">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
           </svg>
-          <span className="text-[10px] text-primary font-medium">Private mode — order routes through the shielded lane</span>
+          <span className="text-[10px] text-primary font-medium">Private mode: order routes through the shielded lane</span>
         </div>
       )}
 
@@ -1211,7 +1749,7 @@ export default function TradeForm() {
           already shown by the Long/Short toggle and the button color. */}
       {isConnected && !isSpot && collateral <= 0 && !trade.reduceOnly && (
         <div className="rounded-lg border border-yellow/30 bg-yellow/5 px-3 py-2 text-[11px] leading-relaxed text-foreground/85" data-testid="no-collateral-hint">
-          No collateral yet — an order needs margin escrowed on the order book first.{' '}
+          No collateral yet: an order needs margin escrowed on the order book first.{' '}
           <button type="button" onClick={requestDeposit} className="underline text-primary hover:text-primary-hover font-medium">Deposit MRSN or USDC</button>
           {walletMrsn < 1 && (
             <> · <a href={faucetHref} target="_blank" rel="noopener noreferrer" className="underline text-primary hover:text-primary-hover font-medium">claim 1,001 MRSN</a></>
@@ -1223,40 +1761,41 @@ export default function TradeForm() {
           {market.symbol} is halted: its mark moved 3x from the epoch&apos;s opening. New orders are refused until a repair reopens the market; positions are held at {formatPrice(tickers[market.id]?.markPrice ?? 0)}.
         </div>
       )}
-      <button
-        data-submit-order
-        // Without collateral the button is not dead: it opens the deposit panel
-        // (a disabled button with a not-allowed cursor explained nothing).
-        onClick={(!isSpot && collateral <= 0 && !trade.reduceOnly) ? () => requestDeposit() : handleSubmit}
-        disabled={loading || !isConnected || halted}
-        className={cn(
-          // On phones the form lives in a bottom sheet: keep the action in view
-          // while the fields above scroll (sticky within the sheet's scroller).
-          'w-full py-2.5 min-h-[44px] md:min-h-0 text-[11px] font-extrabold uppercase tracking-[0.2em] transition-colors disabled:cursor-not-allowed mt-0.5 sticky bottom-0 md:static z-10',
-          !isConnected
-            ? 'bg-surface-2 text-dim border border-border'
-            : trade.side === 'buy'
-              ? 'bg-green hover:bg-primary-bright text-[#02120a] shadow-[0_0_18px_rgba(43,217,106,0.25)]'
-              : 'bg-red hover:bg-red/90 text-[#160503] shadow-[0_0_18px_rgba(255,77,61,0.2)]'
-        )}
-      >
-        {loading
-          ? t('trade.placing', 'Placing…')
-          : !isConnected
-            ? t('common.connectWallet', 'Connect Wallet')
-            : halted
-              ? 'Market halted'
-              : (!isSpot && collateral <= 0 && !trade.reduceOnly)
-                ? 'Deposit collateral first'
-                : t('trade.placeOrder', 'Place Order')}
-      </button>
-
+      {/* Confirmations skipped: the first order of a session goes out as asked
+          and one-click trading is offered here instead of in the confirmation. */}
+      {offerOneClick && !confirming && !oneClickLive && (
+        <OneClickOffer onDismiss={() => setOfferOneClick(false)} />
+      )}
       {/* Order Summary — notional is the headline number (how traders actually
           size), the rest stays small. */}
-      {orderSummary && (
-        <div className="space-y-1.5 pt-1">
+      {/* Sheet: the three numbers that decide the order, on one line; the full
+          list (fees too) comes with the other options. */}
+      {orderSummary && !full && !orderSummary.preSwitchOversized && (
+        <div className={cn('grid gap-2', isSpot ? 'grid-cols-1' : 'grid-cols-3')} data-testid="order-summary">
+          <div className="min-w-0">
+            <p className="text-[11px] text-dim truncate" title={orderSummary.atMark ? "No price entered yet: worked out at the market's mark price" : undefined}>Order value{orderSummary.atMark && ' at mark'}</p>
+            <p className="font-mono text-[13px] font-semibold text-foreground truncate">{formatNumber(orderSummary.notional, 2)} <span className="text-[11px] text-dim font-normal">{market.quote}</span></p>
+          </div>
+          {!isSpot && (
+            <div className="min-w-0">
+              <p className="text-[11px] text-dim truncate">Margin</p>
+              <p className="font-mono text-[13px] text-foreground truncate">{formatNumber(orderSummary.marginRequired, 2)} <span className="text-[11px] text-dim">MRSN</span></p>
+            </div>
+          )}
+          {!isSpot && (
+            <div className="min-w-0 text-right">
+              <p className="text-[11px] text-dim truncate">Liquidation price</p>
+              <p className="font-mono text-[13px] text-yellow truncate">{formatPrice(orderSummary.liquidationPrice)}</p>
+            </div>
+          )}
+        </div>
+      )}
+      {orderSummary && (full || orderSummary.preSwitchOversized) && (
+        <div className="space-y-1.5 pt-1" data-testid="order-summary">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-muted font-medium">Order Value</span>
+            <span className="text-[11px] text-muted font-medium">
+              Order Value{orderSummary.atMark && <span className="text-dim font-normal" title="No price entered yet: worked out at the market's mark price"> · at mark</span>}
+            </span>
             <span className="font-mono text-[15px] font-semibold text-foreground tabular-nums">
               {formatNumber(orderSummary.notional, 2)} <span className="text-[10px] text-dim font-normal">{market.quote}</span>
             </span>
@@ -1280,7 +1819,7 @@ export default function TradeForm() {
               notional at that block is closed by the liquidation keeper. Deposit more collateral or reduce the size.
             </p>
           )}
-          <div className="flex items-center justify-between text-[10px]" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee; the planned schedule starts at 0% maker / 0.035% taker'}>
+          <div className="flex items-center justify-between text-[10px]" title={feesCharged ? 'Maker/taker fee at your 30-day volume tier' : 'The testnet charges no trading fee'}>
             <span className="text-dim">{feesCharged ? 'Est. Fee' : 'Fee'}</span>
             <span className="font-mono text-dim">{feesCharged ? `${formatNumber(orderSummary.fee, 4)} ${market.quote}` : '0 (testnet)'}</span>
           </div>
@@ -1294,6 +1833,45 @@ export default function TradeForm() {
           )}
         </div>
       )}
+      {/* The action stays in view: this bar sticks to the bottom of the order
+          panel's scroll area (the right column on desktop, the sheet on a
+          phone) while the fields above scroll under its solid background.
+          On desktop the column runs 1.5rem under the fixed status line, so
+          the bar stops above it. */}
+      <div
+        data-submit-bar
+        className="sticky bottom-0 md:bottom-6 z-10 bg-surface border-t border-border pt-2 -mx-2.5 px-2.5 -mb-2.5 pb-2.5 md:-mx-3 md:px-3 md:-mb-3 md:pb-3 xl:-mx-3.5 xl:px-3.5 xl:-mb-3.5 xl:pb-3.5"
+      >
+        <OrderStatusLine status={orderStatus.status} className="mb-2" />
+        <button
+          data-submit-order
+          // Without collateral the button is not dead: it opens the deposit panel
+          // (a disabled button with a not-allowed cursor explained nothing).
+          // Before a wallet is connected it opens the wallet menu, like every other "Connect" on the page.
+          onClick={!isConnected ? () => requestConnect() : (!isSpot && collateral <= 0 && !trade.reduceOnly) ? () => requestDeposit() : handleSubmit}
+          disabled={loading || (isConnected && halted)}
+          className={cn(
+            'w-full py-2.5 min-h-[44px] md:min-h-0 text-[11px] font-extrabold uppercase tracking-[0.2em] transition-colors disabled:cursor-not-allowed',
+            !isConnected
+              ? 'bg-surface-2 text-dim border border-border hover:text-foreground hover:border-primary/40'
+              : trade.side === 'buy'
+                ? 'bg-green hover:bg-primary-bright text-[#02120a] shadow-[0_0_18px_rgba(43,217,106,0.25)]'
+                : 'bg-red hover:bg-red/90 text-[#160503] shadow-[0_0_18px_rgba(255,77,61,0.2)]'
+          )}
+        >
+          {loading
+            ? t('trade.placing', 'Placing…')
+            : !isConnected
+              ? t('common.connectWallet', 'Connect Wallet')
+              : halted
+                ? 'Market halted'
+                : (!isSpot && collateral <= 0 && !trade.reduceOnly)
+                  ? 'Deposit collateral first'
+                  : t('trade.placeOrder', 'Place Order')}
+        </button>
+      </div>
+      </div>
+
     </div>
   );
 }

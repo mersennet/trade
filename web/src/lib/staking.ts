@@ -199,21 +199,31 @@ export async function getValidatorsFull(): Promise<ValidatorFull[]> {
   });
   const body = await res.json();
   if (body.error) throw new Error(body.error.message || 'staking RPC error');
-  type Raw = { address: string; selfStake: string; delegatedTotal: string; commissionBps: number };
+  type Raw = { address: string; selfStake: string; delegatedTotal: string; commissionBps: number; votingStake?: string };
   return ((body.result || []) as Raw[]).map((v) => {
-    // The node reports the consensus weight (self-stake + delegations) under
-    // `selfStake`; the registry's real self-stake is that minus the pool. An
-    // operator with 40,000 bonded and 5,000 delegated saw "45,000 self-stake"
-    // here and 40,000 in the validator set on the same page.
-    const weight = BigInt(v.selfStake ?? '0');
     const delegated = BigInt(v.delegatedTotal ?? '0');
     return {
       address: v.address,
-      selfStake: (weight > delegated ? weight - delegated : weight).toString(),
+      selfStake: selfStakeOf(v.selfStake, v.delegatedTotal, v.votingStake).toString(),
       delegatedTotal: delegated.toString(),
       commissionBps: Number(v.commissionBps ?? 0),
     };
   });
+}
+
+/**
+ * The operator's own bonded stake from a `mersennet_staking_getValidators` row.
+ * A node that also reports `votingStake` gives the real self-stake in `selfStake`
+ * (voting = self + delegated). An older node put the consensus weight (self +
+ * delegations) under `selfStake` and had no `votingStake`: there the self-stake is
+ * that minus the pool. Subtracting on a current node understated every validator's
+ * self-stake by its delegations (a genesis validator showed 996,618 for 1,000,000).
+ */
+export function selfStakeOf(selfStake?: string, delegatedTotal?: string, votingStake?: string): bigint {
+  const self = BigInt(selfStake ?? '0');
+  if (votingStake != null) return self;
+  const delegated = BigInt(delegatedTotal ?? '0');
+  return self > delegated ? self - delegated : self;
 }
 
 /**
@@ -226,8 +236,8 @@ export function stakingErrorMessage(e: unknown): string {
   const raw = (e as Error)?.message || String(e ?? '');
   const code = (e as { code?: unknown })?.code;
   if (code === 4001 || code === 'ACTION_REJECTED' || /user (rejected|denied)|ethers-user-denied/i.test(raw)) return 'Cancelled in the wallet.';
-  if (/insufficient funds|insufficient balance for gas/i.test(raw)) return 'Not enough MRSN in the wallet for the amount plus gas — the faucet gives 1,001 an hour.';
-  if (/caller is not this validator'?s operator/i.test(raw)) return 'Only the operator wallet that registered this node can change its stake — switch to that wallet.';
+  if (/insufficient funds|insufficient balance for gas/i.test(raw)) return 'Not enough MRSN in the wallet for the amount plus gas. The faucet gives 1,001 an hour.';
+  if (/caller is not this validator'?s operator/i.test(raw)) return 'Only the operator wallet that registered this node can change its stake. Switch to that wallet.';
   if (/self-stake below the minimum/i.test(raw)) return 'Self-stake would be below the 1,000 MRSN minimum.';
   if (/already registered/i.test(raw)) return 'This node identity is already registered.';
   if (/registration is not active/i.test(raw)) return 'Validator registration has not opened yet.';
@@ -236,7 +246,7 @@ export function stakingErrorMessage(e: unknown): string {
   if (/insufficient delegated amount/i.test(raw)) return 'You have less than that delegated to this validator.';
   if (/unknown validator/i.test(raw)) return 'That validator is not registered.';
   if (/amount must be > 0/i.test(raw)) return 'Enter an amount above zero.';
-  if (/nonce too low|replacement transaction underpriced/i.test(raw)) return 'The wallet sent a stale nonce — wait a few seconds and try again.';
+  if (/nonce too low|replacement transaction underpriced/i.test(raw)) return 'The wallet sent a stale nonce. Wait a few seconds and try again.';
   if (/execution reverted/i.test(raw)) return 'The chain rejected the transaction (execution reverted).';
   return raw.length > 160 ? raw.slice(0, 160) + '…' : raw || 'Transaction failed';
 }

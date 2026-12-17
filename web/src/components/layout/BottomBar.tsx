@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { useSiteMenu } from '@/lib/useSiteMenu';
+import { openShare } from '@/shared/siteMenu';
 
 const ITEMS = [
   {
@@ -57,24 +59,13 @@ const ITEMS = [
   },
 ];
 
-// Destinations reachable only through the "More" sheet on mobile. Scoped to
-// live features (matching the desktop sidebar) so mobile users aren't shown
-// a wall of empty roadmap screens.
-const MORE_LINKS = [
-  { href: '/staking', label: 'Staking', tKey: 'nav.staking' },
-  { href: '/leaderboard', label: 'Leaderboard', tKey: 'nav.leaderboard' },
-  { href: '/points', label: 'Points', tKey: 'nav.points' },
-  { href: '/referrals', label: 'Referrals', tKey: 'nav.referrals' },
-  { href: '/api', label: 'API', tKey: 'nav.api' },
-  { href: '/feedback', label: 'Feedback' },
-];
-
-const MORE_PAGES = MORE_LINKS.map((l) => l.href);
-
 export default function BottomBar() {
   const pathname = usePathname();
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
+  // The same menu as on a computer (src/shared/siteMenu.js), every group open.
+  const groups = useSiteMenu(pathname);
+  const onOtherPage = !ITEMS.some((i) => i.href === pathname);
 
   // Close the sheet on navigation.
   useEffect(() => { setMoreOpen(false); }, [pathname]);
@@ -101,7 +92,7 @@ export default function BottomBar() {
             className="w-full bg-surface border-t border-border rounded-t-2xl pb-[calc(env(safe-area-inset-bottom)+0.5rem)] max-h-[70vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-border sticky top-0 bg-surface">
-              <span className="text-sm font-semibold text-foreground">More</span>
+              <span className="text-sm font-semibold text-foreground">Menu</span>
               <button
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close menu"
@@ -112,23 +103,35 @@ export default function BottomBar() {
                 </svg>
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-1 p-2">
-              {MORE_LINKS.map((l) => {
-                const active = pathname === l.href;
-                return (
-                  <Link
-                    key={l.href}
-                    href={l.href}
-                    onClick={() => setMoreOpen(false)}
-                    className={cn(
-                      'px-3 py-2.5 rounded-lg text-sm transition-colors',
-                      active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
-                    )}
-                  >
-                    {l.tKey ? t(l.tKey, l.label) : l.label}
-                  </Link>
-                );
-              })}
+            <div className="p-2 space-y-1">
+              {groups.map((g) => (
+                <div key={g.id} role="group" aria-labelledby={`more-group-${g.id}`}>
+                  <p id={`more-group-${g.id}`} className="px-3 pt-2 pb-1 text-[0.75rem] font-medium text-dim">{g.label}</p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {g.items.filter((l) => !l.sep).map((l) => l.action === 'share' ? (
+                      <button
+                        key={l.label}
+                        type="button"
+                        onClick={() => { setMoreOpen(false); openShare(); }}
+                        className="px-3 py-2.5 rounded-lg text-sm text-left text-foreground hover:bg-surface-2 transition-colors"
+                      >{l.label}</button>
+                    ) : (
+                      <Link
+                        key={l.label}
+                        href={l.local}
+                        target={l.newTab ? '_blank' : undefined}
+                        rel={l.newTab ? 'noopener' : undefined}
+                        onClick={() => setMoreOpen(false)}
+                        aria-current={l.active ? 'page' : undefined}
+                        className={cn(
+                          'px-3 py-2.5 rounded-lg text-sm transition-colors',
+                          l.active ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-surface-2'
+                        )}
+                      >{l.label}{l.newTab && <span className="text-dim" aria-hidden="true"> ↗</span>}</Link>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -138,7 +141,7 @@ export default function BottomBar() {
         {ITEMS.map((item) => {
           const isMore = item.href === '/more';
           const isActive = isMore
-            ? moreOpen || MORE_PAGES.includes(pathname)
+            ? moreOpen || onOtherPage
             : pathname === item.href;
           const label = item.tKey ? t(item.tKey, item.label) : item.label;
           const className = cn(

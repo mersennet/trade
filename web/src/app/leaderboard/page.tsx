@@ -1,11 +1,13 @@
 'use client';
+import Season1Ended from '@/components/points/Season1Ended';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, type LeaderboardEntry, type PointsEntry, type SprintStatus } from '@/lib/api';
-import { formatNumber, formatPoints, formatUsd, shortenAddress, cn } from '@/lib/utils';
+import { formatPoints, formatUsd, shortenAddress, cn } from '@/lib/utils';
 import AddressAvatar from '@/components/AddressAvatar';
 import YouBadge, { isSameAddress } from '@/components/YouBadge';
 import { useWallet } from '@/hooks/useWallet';
+import { RESULT_TOOLTIP, formatDay, formatReturn, formatSigned } from '@/lib/pnl';
 
 const PERIODS = ['daily', 'weekly', 'monthly', 'alltime'] as const;
 const SORTS = ['pnl', 'volume', 'trade_count'] as const;
@@ -17,7 +19,7 @@ const PERIOD_LABEL: Record<string, string> = {
   alltime: 'All-time',
 };
 const SORT_LABEL: Record<string, string> = {
-  pnl: 'PnL',
+  pnl: 'Result',
   volume: 'Volume',
   trade_count: 'Trades',
 };
@@ -25,6 +27,9 @@ const SORT_LABEL: Record<string, string> = {
 // Boards hold this many rows of the real height (49 px) while loading, so the
 // page does not jump when the data arrives (ten traders ranked on 30 Sep).
 const PLACEHOLDER_ROWS = 10;
+// A phone lists this many traders until "Show all" is pressed; the connected
+// wallet's own row is listed regardless.
+const PHONE_TRADERS = 20;
 
 function placeholderRows(cols: number) {
   return Array.from({ length: PLACEHOLDER_ROWS }, (_, i) => (
@@ -59,6 +64,8 @@ export default function LeaderboardPage() {
   const [period, setPeriod] = useState<string>('alltime');
   const [sort, setSort] = useState<string>('pnl');
   const [loading, setLoading] = useState(true);
+  // Set while the result history is shorter than the chosen period: the time it starts.
+  const [shortSince, setShortSince] = useState<string | null>(null);
   const [board, setBoard] = useState<'traders' | 'points'>('traders');
   const [points, setPoints] = useState<PointsEntry[]>([]);
   const [pointsLoaded, setPointsLoaded] = useState(false);
@@ -66,10 +73,12 @@ export default function LeaderboardPage() {
   const [sprintSettled, setSprintSettled] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showAllTraders, setShowAllTraders] = useState(false);
+  const phoneTraders = showAllTraders ? traders : traders.filter((t, i) => i < PHONE_TRADERS || isSameAddress(t.address, address));
   useEffect(() => {
     setLoading(true);
     api.getLeaderboard(period, sort, 100)
-      .then((r) => { setTraders(r.traders); setLoadError(null); })
+      .then((r) => { setTraders(r.traders); setShortSince(r.pnlHistoryShort && r.pnlSince ? r.pnlSince : null); setLoadError(null); })
       .catch((e: Error) => setLoadError(e?.message || 'request failed'))
       .finally(() => setLoading(false));
   }, [period, sort]);
@@ -94,12 +103,13 @@ export default function LeaderboardPage() {
       </header>
 
       {/* Weekly sprint — awarded by the indexer every Monday 00:00 UTC. Its space
-          is held while it loads (97 px wide, 272 px on a phone where the columns
+          is held while it loads (104 px wide, 292 px on a phone where the columns
           stack): arriving late, it pushed the whole board down. */}
       {!sprintSettled && (
-        <div aria-hidden className="bg-surface border border-border rounded-xl min-h-[272px] md:min-h-[180px] lg:min-h-[97px]" />
+        <div aria-hidden className="bg-surface border border-border rounded-xl min-h-[292px] md:min-h-[200px] lg:min-h-[104px]" />
       )}
-      {sprint && (
+      {sprint?.seasonEnded && <Season1Ended ended={sprint.seasonEnded} sprint />}
+      {sprint && !sprint.seasonEnded && (
         <div className="bg-surface border border-border rounded-xl px-4 py-3 flex flex-wrap items-start gap-4" data-testid="weekly-sprint">
           <div className="min-w-[220px]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-primary">Weekly sprint</p>
@@ -107,6 +117,7 @@ export default function LeaderboardPage() {
               Top 3 traders by volume this week earn <span className="font-mono">{sprint.prizes.map((p) => p.toLocaleString()).join(' / ')}</span> bonus points.
             </p>
             <p className="text-[11px] text-dim mt-0.5">Week resets Monday 00:00 UTC · next award in {fmtCountdown(sprint.awardAt)} · bots excluded</p>
+            <p className="text-[11px] mt-1"><Link href="/competitions" className="text-primary hover:underline" data-testid="sprint-more">Full standings, rules and past winners</Link></p>
           </div>
           <div className="flex-1 min-w-[240px]">
             <p className="text-[10px] uppercase tracking-wider text-dim">Current week</p>
@@ -125,7 +136,7 @@ export default function LeaderboardPage() {
                 ))}
               </ol>
             ) : (
-              <p className="text-[12px] text-dim mt-0.5">Nobody has traded yet this week — the first trade takes the lead. <Link href="/trade" className="text-primary hover:underline">Trade →</Link></p>
+              <p className="text-[12px] text-dim mt-0.5">Nobody has traded yet this week: the first trade takes the lead. <Link href="/trade" className="text-primary hover:underline">Trade →</Link></p>
             )}
           </div>
           {sprint.lastWinners.length > 0 && (
@@ -207,6 +218,13 @@ export default function LeaderboardPage() {
           value={sort}
           onChange={setSort}
         />
+        {/* The column tooltip does not exist on a phone: the definition is also a line of text. */}
+        <p className="basis-full text-[11px] text-dim leading-relaxed" data-testid="result-note">
+          Result: {RESULT_TOOLTIP.charAt(0).toLowerCase() + RESULT_TOOLTIP.slice(1)} Updated every 10 minutes.
+          {shortSince && period !== 'alltime' && (
+            <> The {PERIOD_LABEL[period]} result is measured since {formatDay(shortSince)}, when the result history starts.</>
+          )}
+        </p>
       </div>
       )}
 
@@ -217,7 +235,7 @@ export default function LeaderboardPage() {
           <div key={`placeholder-${i}`} className="h-[59px] px-3 flex items-center bg-surface border border-border rounded-lg text-dim text-xs">
             {i === 0 ? 'Loading…' : <span aria-hidden className="block h-2.5 w-full rounded bg-surface-2/70 animate-pulse" />}
           </div>
-        )) : traders.length > 0 ? traders.map((t) => {
+        )) : traders.length > 0 ? phoneTraders.map((t) => {
           const rb = rankBadge(t.rank);
           return (
             <Link
@@ -235,19 +253,28 @@ export default function LeaderboardPage() {
                 <AddressAvatar address={t.address} size={26} />
                 <div className="min-w-0">
                   <div className="text-[12px] text-foreground font-mono flex items-center">{shortenAddress(t.address, 4)}{isSameAddress(t.address, address) && <YouBadge />}</div>
-                  <div className="text-[10px] text-dim font-mono">{formatNumber(t.trades, 0)} trades · {t.winRate}% win</div>
+                  <div className="text-[10px] text-dim font-mono truncate">{formatPoints(t.trades)} trades · {formatReturn(t.pnlPct)} return</div>
                 </div>
               </div>
-              <span className={cn('text-[13px] font-mono font-semibold tabular-nums', t.pnl >= 0 ? 'text-green' : 'text-red')}>
-                {t.pnl >= 0 ? '+' : ''}{formatNumber(t.pnl, 2)} <span className="text-[10px] font-normal text-dim">MRSN</span>
+              <span className={cn('text-[13px] font-mono font-semibold tabular-nums shrink-0 pl-2', t.pnl >= 0 ? 'text-green' : 'text-red')}>
+                {formatSigned(t.pnl)} <span className="text-[10px] font-normal text-dim">MRSN</span>
               </span>
             </Link>
           );
         }        ) : (
           <div className="text-center py-10 px-4">
             <p className="text-[13px] font-semibold text-foreground">Be the first to make the board</p>
-            <p className="text-xs text-dim mt-1">Place a trade to get ranked by PnL, volume, and win rate.</p>
+            <p className="text-xs text-dim mt-1">Place a trade to get ranked by result and volume.</p>
           </div>
+        )}
+        {!loading && traders.length > PHONE_TRADERS && (
+          <button
+            type="button"
+            onClick={() => setShowAllTraders((v) => !v)}
+            aria-expanded={showAllTraders}
+            data-testid="traders-show-all"
+            className="w-full px-3 py-3 bg-surface border border-border rounded-lg text-[13px] font-medium text-primary active:bg-surface-2"
+          >{showAllTraders ? `Show the top ${PHONE_TRADERS}` : `Show all ${traders.length}`}</button>
         )}
       </div>
 
@@ -258,10 +285,10 @@ export default function LeaderboardPage() {
             <tr className="text-dim text-[10px] uppercase tracking-wider font-medium border-b border-border bg-surface-2/30">
               <th className="text-left px-4 py-2.5 w-16">Rank</th>
               <th className="text-left px-4 py-2.5">Trader</th>
-              <th className="text-right px-4 py-2.5" title="Realized profit and loss, settled in MRSN collateral">PnL (MRSN)</th>
+              <th className="text-right px-4 py-2.5 cursor-help" title={RESULT_TOOLTIP}>Result (MRSN)</th>
+              <th className="text-right px-4 py-2.5 cursor-help" title="The result as a percentage of everything the wallet deposited">Return on deposits</th>
               <th className="text-right px-4 py-2.5" title="Notional traded at USD-quoted prices">Volume ($)</th>
               <th className="text-right px-4 py-2.5">Trades</th>
-              <th className="text-right px-4 py-2.5">Win Rate</th>
             </tr>
           </thead>
           <tbody>
@@ -287,11 +314,11 @@ export default function LeaderboardPage() {
                     </div>
                   </td>
                   <td className={cn('px-4 py-2.5 text-right font-mono font-semibold tabular-nums', t.pnl >= 0 ? 'text-green' : 'text-red')}>
-                    {t.pnl >= 0 ? '+' : ''}{formatNumber(t.pnl, 2)} <span className="text-[10px] font-normal text-dim">MRSN</span>
+                    {formatSigned(t.pnl)} <span className="text-[10px] font-normal text-dim">MRSN</span>
                   </td>
+                  <td className={cn('px-4 py-2.5 text-right font-mono tabular-nums', t.pnlPct > 0 ? 'text-green' : t.pnlPct < 0 ? 'text-red' : 'text-foreground/70')}>{formatReturn(t.pnlPct)}</td>
                   <td className="px-4 py-2.5 text-right text-foreground/80 font-mono tabular-nums">{formatUsd(t.volume)}</td>
-                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatNumber(t.trades, 0)}</td>
-                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{t.winRate}%</td>
+                  <td className="px-4 py-2.5 text-right text-foreground/70 font-mono tabular-nums">{formatPoints(t.trades)}</td>
                 </tr>
               );
             }            ) : (
@@ -303,7 +330,7 @@ export default function LeaderboardPage() {
                   </>
                 ) : (<>
                 <p className="text-[13px] font-semibold text-foreground">Be the first to make the board</p>
-                <p className="text-xs text-dim mt-1">Place a trade and you&apos;ll show up here ranked by PnL, volume, and win rate.</p>
+                <p className="text-xs text-dim mt-1">Place a trade and you&apos;ll show up here ranked by result and volume.</p>
                 </>)}
               </td></tr>
             )}

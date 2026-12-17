@@ -16,7 +16,7 @@ const STEPS = [
   {
     anchor: '[data-trade-form]',
     title: 'Place wallet-signed orders',
-    body: 'Every order is a signed transaction to the on-chain order book — fills land in about 2 seconds. Set a bracket right after.',
+    body: 'Every order is a signed transaction to the on-chain order book. Fills land in about 2 seconds. Set a bracket right after.',
   },
   {
     anchor: '[data-tour="positions"]',

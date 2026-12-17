@@ -25,6 +25,13 @@ interface TradeState {
   tpEnabled: boolean;
   tpPrice: string;
   slPrice: string;
+  /**
+   * What the limit price field tracks. 'auto' follows the maker side of the
+   * book (Long: best bid, Short: best ask); 'bid' / 'mid' / 'ask' follow that
+   * reference (the Bid / Mid / Ask buttons); 'off' once the user typed a price
+   * or picked a book row, so the field is theirs.
+   */
+  priceFollow: 'auto' | 'bid' | 'mid' | 'ask' | 'off';
 }
 
 /** An order the user just submitted that hasn't appeared in the API's order
@@ -136,6 +143,12 @@ interface AppState {
   marginMode: 'cross' | 'isolated' | 'portfolio';
   sessionKey: string | null;
   slippage: number;
+  /** Order form: the unit the size field is typed in (remembered). */
+  sizeUnit: 'base' | 'usd';
+  /** Order form: the order type shown in the third slot of the type row (remembered). */
+  orderTypeSlot: 'stop' | 'trailing' | 'scale' | 'twap';
+  /** Trade screen (desktop): the positions panel is folded down to its tab bar (remembered). */
+  bottomPanelFolded: boolean;
   showSettings: boolean;
   paperMode: boolean;
   tradeMode: 'perps' | 'spot';
@@ -178,6 +191,9 @@ interface AppState {
   setMarginMode: (m: 'cross' | 'isolated' | 'portfolio') => void;
   setSessionKey: (k: string | null) => void;
   setSlippage: (v: number) => void;
+  setSizeUnit: (u: 'base' | 'usd') => void;
+  setOrderTypeSlot: (t: 'stop' | 'trailing' | 'scale' | 'twap') => void;
+  setBottomPanelFolded: (v: boolean) => void;
   setShowSettings: (v: boolean) => void;
   setPaperMode: (v: boolean) => void;
   setTradeMode: (m: 'perps' | 'spot') => void;
@@ -199,9 +215,28 @@ interface AppState {
   setWrongChain: (v: boolean) => void;
 }
 
-// Must match API market id 1 (chain.js MARKETS[0]) — MRSN/USD, 50x. A mismatch
-// here makes a fresh session render the wrong symbol/logo/leverage over MRSN data.
-const defaultMarket: Market = { id: 1, symbol: 'MRSN/USD', base: 'MRSN', quote: 'USD', fundingRate: null, maxLeverage: 10 };
+// A first visit opens BTC/USD: the market a newcomer recognises, with a chart
+// that moves. Must match API market id 2 (chain.js MARKETS[1]); the trade page
+// checks it against the live market list and restores the last market the
+// visitor had selected (see `readLastMarket`).
+export const defaultMarket: Market = { id: 2, symbol: 'BTC/USD', base: 'BTC', quote: 'USD', fundingRate: null, maxLeverage: 10 };
+
+const LAST_MARKET_KEY = 'mersennet-trade_last_market';
+
+/** The market the visitor last selected in this browser, or null (first visit, storage unavailable, bad data). */
+export function readLastMarket(): Market | null {
+  try {
+    const m = JSON.parse(localStorage.getItem(LAST_MARKET_KEY) || 'null');
+    if (m && Number.isInteger(m.id) && m.id > 0 && typeof m.symbol === 'string' && typeof m.base === 'string' && typeof m.quote === 'string') {
+      return { ...m, fundingRate: m.fundingRate ?? null, maxLeverage: Number(m.maxLeverage) > 0 ? Number(m.maxLeverage) : 10 };
+    }
+  } catch { /* private mode, blocked storage, malformed JSON */ }
+  return null;
+}
+
+function rememberMarket(m: Market) {
+  try { localStorage.setItem(LAST_MARKET_KEY, JSON.stringify(m)); } catch { /* storage unavailable: the choice lasts for this session */ }
+}
 
 export const useStore = create<AppState>()(
   persist(
@@ -213,6 +248,7 @@ export const useStore = create<AppState>()(
       trade: {
         side: 'buy', orderType: 'limit', price: '', size: '', leverage: 2,
         tif: 'gtc', reduceOnly: false, tpEnabled: false, tpPrice: '', slPrice: '',
+        priceFollow: 'auto',
       },
       positions: [],
       positionsOwner: null,
@@ -227,6 +263,9 @@ export const useStore = create<AppState>()(
       marginMode: 'cross',
       sessionKey: null,
       slippage: 0.5,
+      sizeUnit: 'base',
+      orderTypeSlot: 'stop',
+      bottomPanelFolded: false,
       showSettings: false,
       paperMode: false,
       tradeMode: 'perps',
@@ -245,10 +284,19 @@ export const useStore = create<AppState>()(
         document.documentElement.setAttribute('data-theme', theme);
         set({ theme });
       },
-      setMarket: (market) => set((s) => ({
-        market,
-        recentMarkets: [market.id, ...s.recentMarkets.filter((id) => id !== market.id)].slice(0, 5),
-      })),
+      setMarket: (market) => {
+        rememberMarket(market);
+        set((s) => ({
+          market,
+          recentMarkets: [market.id, ...s.recentMarkets.filter((id) => id !== market.id)].slice(0, 5),
+          // A limit price belongs to the market it was set on: on another
+          // market the field starts again from that market's book. (A stop
+          // order's typed limit price is left alone.)
+          trade: s.market.id === market.id
+            ? s.trade
+            : { ...s.trade, price: s.trade.orderType === 'stop' ? s.trade.price : '', priceFollow: 'auto' },
+        }));
+      },
       updateTicker: (id, t) => set((s) => ({ tickers: { ...s.tickers, [id]: t } })),
       setWallet: (w) => set((s) => ({ wallet: { ...s.wallet, ...w } })),
       setTrade: (t) => set((s) => ({ trade: { ...s.trade, ...t } })),
@@ -266,6 +314,9 @@ export const useStore = create<AppState>()(
       setMarginMode: (marginMode) => set({ marginMode }),
       setSessionKey: (sessionKey) => set({ sessionKey }),
       setSlippage: (slippage) => set({ slippage }),
+      setSizeUnit: (sizeUnit) => set({ sizeUnit }),
+      setOrderTypeSlot: (orderTypeSlot) => set({ orderTypeSlot }),
+      setBottomPanelFolded: (bottomPanelFolded) => set({ bottomPanelFolded }),
       setShowSettings: (showSettings) => set({ showSettings }),
       setPaperMode: (paperMode) => set({ paperMode }),
       setTradeMode: (tradeMode) => set({ tradeMode }),
@@ -316,6 +367,9 @@ export const useStore = create<AppState>()(
         deadManEnabled: state.deadManEnabled,
         marginMode: state.marginMode,
         slippage: state.slippage,
+        sizeUnit: state.sizeUnit,
+        orderTypeSlot: state.orderTypeSlot,
+        bottomPanelFolded: state.bottomPanelFolded,
         paperMode: state.paperMode,
         brackets: state.brackets,
         conditionals: state.conditionals,

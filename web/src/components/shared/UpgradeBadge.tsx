@@ -21,7 +21,7 @@ export default function UpgradeBadge({ build, latest, className }: { build?: str
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        title={`Behind the current release${latest ? ` ${latest}` : ''} — click for the command`}
+        title={`Behind the current release${latest ? ` ${latest}` : ''}. Click for the command`}
         className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded text-yellow-400 bg-yellow-400/10 hover:bg-yellow-400/20"
       >Upgrade{latest ? ` → ${latest}` : ''}</button>
       {open && (

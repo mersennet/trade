@@ -26,7 +26,7 @@ async function allSwitches() {
     chain.rpcCall('mersennet_validatorSet', []).catch(() => null),
   ]);
   if (!p) return null;
-  const all = { ...chain.BUILTIN_SWITCHES, ...(p.switches || {}) };
+  const all = { ...(p.switches || {}), ...chain.BUILTIN_SWITCHES }; // network schedule wins
   const vp = vset && vset.params;
   if (vp) for (const k of VSET_KEYS) if (typeof vp[k] === 'number' && vp[k] > 0) all[k] = vp[k];
   return { height: Number(p.height) || 0, all };
@@ -41,10 +41,10 @@ const META = {
   maxValidatorsHeight: ['Up to 50 validators', 'The active set grows from 12 to 50 slots at the epoch boundary: every registered validator with the minimum self-stake produces blocks, still ranked by stake if more than 50 register.'],
   agentDelegationHeight: ['Agent keys for one-click trading', 'setAgent / revokeAgent on the order-book precompile: a delegated key trades for the owner until its expiry.'],
   priceScaleHeight: ['$0.01 ticks on MRSN, SOL and ARB', 'Those markets move to priceScale 100; on-chain prices are human × 100 and the order books are rescaled in place.'],
-  frameCallerHeight: ['Contracts own their CLOB accounts', 'Precompiles authorise the calling frame (msg.sender), not the transaction origin — contracts such as the Maker Vault act as themselves.'],
+  frameCallerHeight: ['Contracts own their CLOB accounts', 'Precompiles authorise the calling frame (msg.sender), not the transaction origin. Contracts such as the Maker Vault act as themselves.'],
   settlementHeight: ['Settlement, margin and liquidations', 'One collateral unit = one MRSN, realized PnL settles into collateral at every fill, 10% initial / 5% maintenance margin, keeper liquidations, self-trade prevention.'],
   revertReasonsHeight: ['Order-book errors as reverts', 'A refused order-book or staking call returns its reason (Error(string)) and charges only its base gas, instead of failing silently and burning the whole gas limit. Wallets and the terminal show why an order was refused.'],
-  mrsnRepairHeight: ['MRSN/USD repair', 'Every node cancelled the MRSN/USD orders outside $34.50–$345, re-entered the positions opened on the broken book at $115 and reset the mark to $115.'],
+  mrsnRepairHeight: ['MRSN/USD repair', 'Every node cancelled the MRSN/USD orders outside $34.50-$345, re-entered the positions opened on the broken book at $115 and reset the mark to $115.'],
   rejoinWindowHeight: ['Liquidation accounting made one value on every node', 'Until block 2,850,900, a node whose liquidation accounting still carries the 26 units the 8 Oct repair left on some nodes gives them back, so every node holds the same state.'],
   securityForkHeight: ['Signature checks on every block, order price band', "Every node checks the signature on every transaction in a block and that the block's hash matches its contents; a resting order whose owner cannot cover the fill is cancelled instead of blocking the book; orders priced more than 10x from the last trade are refused."],
   markPriceHeight: ['Bounded mark price, circuit breaker; ARB relisted at its real price', "Positions are marked at a mark that moves at most 2% a block toward the median of the last trade and the best bid and ask, so one print cannot move it. A mark that reaches 3x (or a third of) the epoch's opening halts the market until a repair, with positions held at the opening mark. A liquidation fills only within 5% of the mark; the rest is closed on the keeper's next call. ARB/USD is relisted on $0.0001 ticks at its real price: at this block its resting orders are cancelled and open ARB positions close at the last trade, profit or loss settled as any close. From this block anyone can add MRSN to the insurance fund (contributeInsurance); it pays down bad debt first."],
@@ -52,6 +52,7 @@ const META = {
   feeFloorHeight: ['Gas-price floor and fee split', 'The base fee never falls below 1 gwei (it still rises with usage). Of the base fee each block collects, 50% goes to the protocol treasury, 25% to the block proposer and 25% is burned. A transaction priced under the floor is refused; a block declaring a lower base fee is invalid.'],
   restartGraceHeight: ['Restart grace for validators', 'One bad epoch (a restart, an upgrade, a short outage) no longer jails a validator: it is jailed only when a second bad epoch follows the first.'],
   delegatorShareHeight: ['Delegators earn their full share', "Delegators earn D / (S + D) of their validator's block reward before commission (S self-stake, D delegations); before this block the split paid them D / (S + 2D). Delegators underpaid since 27 Oct are made whole from the treasury."],
+  precompileRollbackHeight: ['Contract calls into the order-book and staking precompiles', 'A consensus fix for how the order-book and staking precompiles handle calls made from contracts (release 0b3596d).'],
   timestampOrderHeight: ['Block timestamps never go back', "A block stamped earlier than its parent is invalid, and a leader's failover clock counts from the newer of the head and its parent, so one late clock cannot stall the next leaders."],
 };
 const labelOf = (k) => (META[k] ? META[k][0] : k);

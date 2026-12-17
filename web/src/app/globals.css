@@ -460,3 +460,110 @@ button, a {
     min-width: 20px;
   }
 }
+
+/* ================================================================== */
+/* CALM (10 Dec 2026, Arturo: "I feel I have sand on my eyes").        */
+/* The same terminal without the grain: no scanlines, glow or          */
+/* vignette; a neutral dark ground with green kept for actions and     */
+/* rising prices; a text face for words and the mono face for numbers; */
+/* nothing under 12 px; labels in normal case; slightly round corners. */
+/* A layer over the PHOSPHOR rules above: remove this block to go back. */
+/* ================================================================== */
+:root {
+  --font-sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 2px; --radius-sm: 3px; --radius-md: 5px; --radius-lg: 8px; --radius-xl: 10px; --radius-2xl: 12px; --radius-3xl: 14px; --radius-4xl: 16px;
+}
+/* Dark palette only: the light theme keeps its own tokens. */
+:root:not([data-theme="light"]) {
+  --background: #0c0e0d;
+  --foreground: #e9ecea;
+  --primary: #2fcf73;
+  --primary-hover: #4bdc89;
+  --primary-bright: #b9f3cf;
+  --primary-glow: rgba(47, 207, 115, 0.08);
+  --primary-dim: #173824;
+  --surface: #121514;
+  --surface-2: #181c1a;
+  --surface-3: #202523;
+  --border-color: #262b29;
+  --border-subtle: #1c211f;
+  --green: #2fcf73;
+  --red: #f0564a;
+  --muted: #b4bbb7; /* 9.6:1 on the ground */
+  --dim: #8e9792;   /* 6.3:1 on the ground */
+}
+body {
+  font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  /* tabular figures in the text face also widen commas and full stops ("1 ,000") */
+  font-variant-numeric: normal;
+}
+body::after { display: none; }
+.crt-glow { text-shadow: none; }
+.page-glow::before { display: none; }
+/* numbers keep the mono face, aligned in columns */
+.font-mono, .tabular-nums, input, table td { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+/* a 12 px floor */
+.text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 12px; line-height: 1.35; }
+.text-\[11px\] { font-size: 12.5px; line-height: 1.4; }
+.text-\[12px\], .text-xs { font-size: 13px; line-height: 1.45; }
+/* words are words: no spaced capitals */
+.uppercase { text-transform: none; }
+.tracking-wider, .tracking-widest, [class*="tracking-["] { letter-spacing: 0; }
+.sect { background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; padding: 6px 10px; border-bottom: 1px solid var(--border-color); }
+.label-caps { font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--dim); }
+.page-title { text-transform: none; letter-spacing: -0.01em; }
+.page-sub { font-size: 0.875rem; }
+.card { border-radius: 8px; }
+/* a text field in a row gives way before the row outgrows a phone screen */
+input, select, textarea { min-width: 0; }
+
+/* Trade screen, desktop: the chart and the order book over the positions
+   panel, which spans both and takes about a third of the height. Folded, the
+   panel is its tab bar and the chart and book take the rest. From 1700 px the
+   book cell is wider: the book (264 px), a hairline and the recent trades
+   (240 px). The order column sits outside this grid (see app/trade/page.tsx). */
+.trade-grid {
+  display: grid;
+  gap: 1px;
+  /* 768 to 1023 px: the book keeps its old 240 px so the chart is not squeezed further */
+  grid-template-columns: minmax(0, 1fr) 240px;
+  grid-template-rows: minmax(0, 1fr) clamp(190px, 32%, 360px);
+  grid-template-areas: "chart book" "panel panel";
+  transition: grid-template-rows 160ms ease;
+}
+/* 37 px: the panel's tab bar (its buttons and the hairline under them) */
+.trade-grid[data-folded] { grid-template-rows: minmax(0, 1fr) 37px; }
+@media (min-width: 1024px) {
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 264px; }
+}
+@media (min-width: 1700px) {
+  .trade-grid { grid-template-columns: minmax(0, 1fr) 505px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trade-grid { transition: none; }
+}
+/* The book's two sides in that grid show whole rows only: each side's height
+   limit (half the ladder less half the mid-price row, set in OrderBook.tsx) is
+   rounded down to a number of rows (4 px + one 13 px line + 4 px), so the row
+   farthest from the spread is not cut through. Where round() is not supported
+   the limit stays as it was. */
+.trade-grid [class*="max-h-[calc(50%-20px)]"] {
+  font-size: 13px;
+  line-height: 1.45;
+  max-height: round(down, calc(50% - 20px), calc(1lh + 8px));
+}
+
+/* Chart series (taker and maker, in that fixed order). Blue and orange: green
+   and red stay reserved for rising and falling. Separation checked for colour
+   vision deficiencies on both surfaces; the light orange is under 3:1 against
+   its ground, so every chart that uses it also has a legend and a table view. */
+:root { --series-1: #338ced; --series-2: #e76624; }
+[data-theme="light"] { --series-1: #257de0; --series-2: #f47230; }
+/* Words inside a table cell (cells are in the mono face for their numbers):
+   the text face. Tailwind's own font-sans class is the mono face here. */
+.font-text { font-family: var(--font-sans); font-variant-numeric: normal; }
+
+/* The shared menu (src/shared/siteMenu.css): the terminal's colours for it. */
+:root { --sm-ground: var(--surface); --sm-line: var(--border-color); --sm-text: var(--muted); --sm-dim: var(--dim); --sm-strong: var(--foreground);
+  --sm-hover: var(--surface-2); --sm-block: var(--primary-dim); --sm-on: var(--primary-bright); }

@@ -87,6 +87,18 @@ async function initTables() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     used_at TIMESTAMPTZ
   )`);
+  // Replies people type to a bot (the genesis-validator invitation asks operators to answer in
+  // this chat): kept here and forwarded to the ops group, never the chat id.
+  await pool.query(`CREATE TABLE IF NOT EXISTS alert_inbox (
+    id BIGSERIAL PRIMARY KEY,
+    bot TEXT NOT NULL,
+    chat_id BIGINT NOT NULL,
+    username TEXT,
+    addresses TEXT[] NOT NULL DEFAULT '{}',
+    text TEXT NOT NULL,
+    forwarded BOOLEAN NOT NULL DEFAULT FALSE,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS alert_state (
     address TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -176,8 +188,8 @@ async function pollOnce(bot) {
     const say = (html) => send(chatId, html, bot);
     const staking = bot.id === 'staking';
     const help = staking
-      ? '/status — your delegations now\n/daily · /weekly · /monthly — how often the report comes (weekly by default)\n/noreport — no reports, alerts only\n/stop — unlink'
-      : '/status — current state of your linked addresses\n/stop — unlink';
+      ? '/status: your delegations now\n/daily · /weekly · /monthly: how often the report comes (weekly by default)\n/noreport: no reports, alerts only\n/stop: unlink'
+      : '/status: current state of your linked addresses\n/stop: unlink';
     try {
       if (cmd === '/start' && arg) {
         const c = await pool.query(
@@ -215,14 +227,59 @@ async function pollOnce(bot) {
       } else if (cmd === '/start') {
         await say(staking
           ? 'This bot follows your Mersennet delegations: alerts when a validator you back is benched, jailed or changes its commission, and a regular report. Link it from <a href="https://trade.mersennet.com/staking">trade.mersennet.com/staking</a>: press <b>Telegram alerts</b> under your delegations.'
-          : `This bot sends Mersennet validator and position alerts. Link it from <a href="https://trade.mersennet.com/staking">trade.mersennet.com/staking</a> (operators) or the account panel on <a href="https://trade.mersennet.com/trade">/trade</a> (traders) — press <b>Telegram alerts</b> there.`);
+          : `This bot sends Mersennet validator and position alerts. Link it from <a href="https://trade.mersennet.com/staking">trade.mersennet.com/staking</a> (operators) or the account panel on <a href="https://trade.mersennet.com/trade">/trade</a> (traders). Press <b>Telegram alerts</b> there.`);
       } else if (cmd.startsWith('/')) {
         await say(help);
+      } else {
+        // Plain text from a linked chat is a reply to one of our messages: kept and forwarded
+        // to the ops group. Plain text from anyone else still gets nothing.
+        await handleReply(bot, msg, { reply: say });
       }
-      // Plain text in a private chat gets no reply: the bot is not a conversation.
     } catch (e) { console.error('[alerts] update:', e.message); }
   }
 }
+// Forward a reply to the ops group with the feedback bot (the same private group feedback goes to).
+async function forwardToOps(text) {
+  const token = process.env.FEEDBACK_TELEGRAM_BOT_TOKEN;
+  const chat = process.env.FEEDBACK_TELEGRAM_CHAT_ID;
+  if (!token || !chat) return false;
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+  });
+  if (!r.ok) console.warn('[alerts] reply forward status', r.status);
+  return r.ok;
+}
+
+const REPLY_FORWARDS_PER_HOUR = 10;
+
+/**
+ * A plain-text message in a private chat. Linked chats only: stored in alert_inbox, forwarded to
+ * the ops group as plain text (the linked addresses and the username, never the chat id; at most
+ * REPLY_FORWARDS_PER_HOUR per chat) and answered with a short receipt. Returns whether it was kept.
+ */
+async function handleReply(bot, msg, { db = pool, forward = forwardToOps, reply = async () => {} } = {}) {
+  const chatId = msg.chat.id;
+  const links = (await db.query('SELECT address, kind FROM alert_links WHERE chat_id = $1 AND bot = $2 ORDER BY linked_at', [chatId, bot.id])).rows;
+  if (links.length === 0) return false;
+  const username = msg.from && msg.from.username ? msg.from.username : null;
+  const text = String(msg.text).slice(0, 3000);
+  const recent = (await db.query(
+    `SELECT count(*)::int AS c FROM alert_inbox WHERE chat_id = $1 AND bot = $2 AND forwarded AND received_at > NOW() - INTERVAL '1 hour'`,
+    [chatId, bot.id])).rows[0].c;
+  const row = (await db.query(
+    'INSERT INTO alert_inbox (bot, chat_id, username, addresses, text) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+    [bot.id, chatId, username, links.map((l) => l.address), text])).rows[0];
+  if (recent >= REPLY_FORWARDS_PER_HOUR) return true;
+  const who = links.map((l) => `${l.kind} ${l.address}`).join(', ');
+  const sent = await forward(
+    `Reply #${row.id} to the ${bot.id === 'staking' ? 'staking' : 'Node Alert'} bot\nfrom: ${who}${username ? ` (@${username})` : ''}\n\n${text.slice(0, 1500)}`)
+    .catch((e) => { console.warn('[alerts] reply forward:', e.message); return false; });
+  if (sent) await db.query('UPDATE alert_inbox SET forwarded = TRUE WHERE id = $1', [row.id]);
+  await reply('Thanks, your message reached the Mersennet team. We will get back to you.');
+  return true;
+}
+
 async function pollLoop(bot) {
   for (;;) {
     try { await pollOnce(bot); }
@@ -306,8 +363,8 @@ async function operatorTick(address, snap, verified) {
     // status transitions (pending → active, active → standby/jailed/exiting …)
     const lastStatus = await stateValue(address, `status:${id}`);
     if (lastStatus !== null && lastStatus !== v.status) {
-      const why = { active: 'it is in the active set and proposes blocks', standby: 'it ranks below the top by stake this epoch — more self-stake or delegations at the next boundary put it back', jailed: `it missed too many slots and sits out until epoch ${v.jailedUntilEpoch}`, exiting: 'it leaves the set at the next epoch boundary; the self-stake then unbonds', pending: 'it joins at the next epoch boundary' }[v.status] || '';
-      await fireOnce(address, `statuschange:${id}:${v.status}:${epoch}`, 6 * HOUR, `Validator ${tag} is now <b>${v.status}</b> (was ${lastStatus}) — ${why}. ${stakingUrl}`);
+      const why = { active: 'it is in the active set and proposes blocks', standby: 'it ranks below the top by stake this epoch (more self-stake or delegations at the next boundary put it back)', jailed: `it missed too many slots and sits out until epoch ${v.jailedUntilEpoch}`, exiting: 'it leaves the set at the next epoch boundary; the self-stake then unbonds', pending: 'it joins at the next epoch boundary' }[v.status] || '';
+      await fireOnce(address, `statuschange:${id}:${v.status}:${epoch}`, 6 * HOUR, `Validator ${tag} is now <b>${v.status}</b> (was ${lastStatus}): ${why}. ${stakingUrl}`);
     }
     await setState(address, `status:${id}`, v.status);
     if (v.benched) {
@@ -354,7 +411,7 @@ async function operatorTick(address, snap, verified) {
       const h = sw.etaSec / 3600;
       for (const [label, lo, hi] of [['24h', 22, 26], ['6h', 5, 7], ['1h', 0.75, 1.25]]) {
         if (h >= lo && h <= hi) {
-          const state = latest && build ? (build === latest ? `Your node runs <code>${build}</code> — current ✅` : `Your node runs <code>${build}</code> but the release for this switch is <code>${latest}</code> — <b>upgrade before the height</b> or it forks off ❌`) : '';
+          const state = latest && build ? (build === latest ? `Your node runs <code>${build}</code> (current) ✅` : `Your node runs <code>${build}</code> but the release for this switch is <code>${latest}</code>. <b>Upgrade before the height</b> or it forks off ❌`) : '';
           await fireOnce(address, `switch:${sw.height}:${label}`, 30 * 24 * HOUR, `📅 Protocol switch at block <b>${fmt(sw.height)}</b> in ~${label.replace('h', ' h')} (${new Date(sw.etaAt).toUTCString().replace(':00 GMT', ' UTC')}): ${sw.label}. ${state}`);
         }
       }
@@ -381,9 +438,9 @@ async function upgradeWatch(address, { id, tag, b, fresh, lag, latest }) {
     if (prev && latest && b.build === latest) {
       await setState(address, `upgrade:${id}`, JSON.stringify({ build: b.build, at: now }));
       await setState(address, `wasbehind:${id}`, '0'); // the confirmation below says where it stands
-      const height = lag == null ? '' : `Block height ${fmt(b.height)} — ${lag <= 20 ? 'in sync' : `catching up, ${fmt(lag)} blocks behind`}\n`;
+      const height = lag == null ? '' : `Block height ${fmt(b.height)} (${lag <= 20 ? 'in sync' : `catching up, ${fmt(lag)} blocks behind`})\n`;
       await fireOnce(address, `upgraded:${id}:${b.build}`, 30 * 24 * HOUR,
-        `✅ <b>Node ${tag} upgraded</b> and running.\nBinary <code>${b.build}</code> — up to date (was <code>${prev}</code>)\n${height}Keys, state and operator were kept; nothing else to do. If it falls behind or stops answering in the next 45 minutes, I will tell you here.`);
+        `✅ <b>Node ${tag} upgraded</b> and running.\nBinary <code>${b.build}</code>: up to date (was <code>${prev}</code>)\n${height}Keys, state and operator were kept; nothing else to do. If it falls behind or stops answering in the next 45 minutes, I will tell you here.`);
     } else if (prev && latest && b.build !== latest) {
       await fireOnce(address, `upgrade-other:${id}:${b.build}`, 7 * 24 * HOUR,
         `⚠️ Node ${tag} changed build from <code>${prev}</code> to <code>${b.build}</code>, but the current release is <code>${latest}</code>. Re-run the installer to get it (keeps keys and data):\n<code>curl -fsSL https://mersennet.com/downloads/install.sh | sudo bash -s -- --operator ${address}</code>`);
@@ -411,7 +468,7 @@ async function traderTick(address, snap) {
   if (!p || !p.settlementActive || !p.maintenanceMarginBps) return; // liquidations are not live yet
   const mm = p.maintenanceMarginBps / 10_000;
   let notional = 0, pnl = 0, lines = [];
-  for (const m of chain.MARKETS) {
+  for (const m of chain.ALL_MARKETS) {
     // A failed read means no verdict this tick: a partial account can look liquidatable.
     let pos; try { pos = await chain.getPosition(m.id, address); } catch { return; }
     const size = Number(pos.size); if (!size) continue;
@@ -429,7 +486,7 @@ async function traderTick(address, snap) {
   const ratio = equity / notional;
   const url = 'https://trade.mersennet.com/trade';
   if (equity <= maintenance) {
-    await fireOnce(address, `liq-now:${address}`, HOUR, `🚨 Your account is <b>liquidatable</b>: equity ${fmt(equity, 2)} MRSN ≤ maintenance ${fmt(maintenance, 2)} MRSN (${fmt(ratio * 100, 2)}% of ${fmt(notional, 0)} notional). The keeper can close positions any moment — deposit collateral or reduce size now. ${url}\n${lines.join('\n')}`);
+    await fireOnce(address, `liq-now:${address}`, HOUR, `🚨 Your account is <b>liquidatable</b>: equity ${fmt(equity, 2)} MRSN ≤ maintenance ${fmt(maintenance, 2)} MRSN (${fmt(ratio * 100, 2)}% of ${fmt(notional, 0)} notional). The keeper can close positions any moment. Deposit collateral or reduce size now. ${url}\n${lines.join('\n')}`);
   } else if (equity < maintenance * 1.6) {
     await fireOnce(address, `liq-warn:${address}`, HOUR, `⚠️ Liquidation warning: equity ${fmt(equity, 2)} MRSN is ${fmt((equity / maintenance), 2)}× maintenance (${fmt(ratio * 100, 2)}% margin on ${fmt(notional, 0)} notional; liquidation at ${fmt(mm * 100, 1)}%). Add collateral or reduce size. ${url}\n${lines.join('\n')}`);
   }
@@ -504,11 +561,11 @@ async function delegatorTick(address, snap) {
 
 async function delegatorStatusLines(address, snap) {
   const d = snap.vset && Array.isArray(snap.vset.validators) ? await delegationsOf(address, snap.vset) : null;
-  if (!d) return [`Delegator <code>${short(address)}</code> — delegations unavailable right now.`];
-  if (!d.delegations.length && d.unbonding.total === 0n) return [`Delegator <code>${short(address)}</code> — no delegations yet: https://trade.mersennet.com/staking`];
+  if (!d) return [`Delegator <code>${short(address)}</code>: delegations unavailable right now.`];
+  if (!d.delegations.length && d.unbonding.total === 0n) return [`Delegator <code>${short(address)}</code>, no delegations yet: https://trade.mersennet.com/staking`];
   const out = [`Delegator <code>${short(address)}</code>:`];
   for (const { v, amount, pending } of d.delegations) {
-    out.push(`· ${fmt(mrsn(amount), 2)} MRSN with <code>${short(v.identity)}</code> — <b>${v.status}</b>${v.benched ? ' (benched)' : ''} · commission ${pct(v.commissionBps)} · rewards to claim ${fmt(mrsn(pending), 4)} MRSN`);
+    out.push(`· ${fmt(mrsn(amount), 2)} MRSN with <code>${short(v.identity)}</code>: <b>${v.status}</b>${v.benched ? ' (benched)' : ''} · commission ${pct(v.commissionBps)} · rewards to claim ${fmt(mrsn(pending), 4)} MRSN`);
   }
   if (d.unbonding.total > 0n) {
     const left = d.unbonding.nextUnlock && snap.head ? Math.max(0, d.unbonding.nextUnlock - snap.head) : 0;
@@ -622,19 +679,19 @@ async function statusText(chatId, bot = BOTS.node) {
   for (const l of links.rows) {
     if (l.kind === 'operator') {
       const mine = snap.vset && Array.isArray(snap.vset.validators) ? snap.vset.validators.filter((v) => v.operator.toLowerCase() === l.address) : [];
-      if (!mine.length) { out.push(`<code>${short(l.address)}</code> — operator, no registered validator yet.`); continue; }
+      if (!mine.length) { out.push(`<code>${short(l.address)}</code>: operator, no registered validator yet.`); continue; }
       for (const v of mine) {
         const b = snap.knownBuildOf ? snap.knownBuildOf(v.identity) : null;
         const rank = snap.vset.validators.slice().sort((a, c) => (wei(c.votingStake) > wei(a.votingStake) ? 1 : -1)).findIndex((x) => x.identity === v.identity) + 1;
-        out.push(`Validator <code>${short(v.identity)}</code> — <b>${v.status}</b>${v.benched ? ' (benched)' : ''} · rank #${rank} · self-stake ${fmt(mrsn(v.selfStake))} · delegated ${fmt(mrsn(v.delegated))} MRSN · epoch ${snap.vset.epoch}: ${v.proposedSlots} proposed / ${v.missedSlots} missed${b ? ` · build ${b.build}${snap.latest && b.build !== snap.latest ? ` (current ${snap.latest} ❗)` : ' ✅'} · height ${fmt(b.height)}${snap.head ? ` (head ${fmt(snap.head)})` : ''}` : ''}`);
+        out.push(`Validator <code>${short(v.identity)}</code>: <b>${v.status}</b>${v.benched ? ' (benched)' : ''} · rank #${rank} · self-stake ${fmt(mrsn(v.selfStake))} · delegated ${fmt(mrsn(v.delegated))} MRSN · epoch ${snap.vset.epoch}: ${v.proposedSlots} proposed / ${v.missedSlots} missed${b ? ` · build ${b.build}${snap.latest && b.build !== snap.latest ? ` (current ${snap.latest} ❗)` : ' ✅'} · height ${fmt(b.height)}${snap.head ? ` (head ${fmt(snap.head)})` : ''}` : ''}`);
       }
     } else if (l.kind === 'delegator') {
       out.push(...(await delegatorStatusLines(l.address, snap)));
     } else {
       const p = snap.protocol;
-      let n = 0; for (const m of chain.MARKETS) { try { const pos = await chain.getPosition(m.id, l.address); if (Number(pos.size)) n++; } catch { /* none */ } }
+      let n = 0; for (const m of chain.ALL_MARKETS) { try { const pos = await chain.getPosition(m.id, l.address); if (Number(pos.size)) n++; } catch { /* none */ } }
       const col = await chain.getCollateral(l.address).then(Number).catch(() => null);
-      out.push(`Trader <code>${short(l.address)}</code> — collateral ${col == null ? 'unavailable right now' : `${fmt(col, 2)} MRSN`} · ${n} open position${n === 1 ? '' : 's'}${p && p.settlementActive ? '' : ' · liquidation alerts start when settlement goes live'}`);
+      out.push(`Trader <code>${short(l.address)}</code>: collateral ${col == null ? 'unavailable right now' : `${fmt(col, 2)} MRSN`} · ${n} open position${n === 1 ? '' : 's'}${p && p.settlementActive ? '' : ' · liquidation alerts start when settlement goes live'}`);
     }
   }
   for (const sw of snap.switches) out.push(`📅 Switch at block ${fmt(sw.height)} in ~${(sw.etaSec / 3600).toFixed(1)} h: ${sw.label}`);
@@ -659,7 +716,7 @@ async function tick() {
 }
 
 function start() {
-  if (!BOTS.node.token) { console.log('[alerts] no bot token — disabled'); return; }
+  if (!BOTS.node.token) { console.log('[alerts] no bot token, disabled'); return; }
   initTables().then(() => {
     for (const bot of Object.values(BOTS).filter((b) => b.token)) {
       botName(bot).then((n) => console.log(`[alerts] ${bot.id} bot @${n}, poller started`));
@@ -669,4 +726,4 @@ function start() {
   }).catch((e) => console.error('[alerts] init:', e.message));
 }
 
-module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, BOTS };
+module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, handleReply, BOTS };

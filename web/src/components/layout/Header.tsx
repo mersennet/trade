@@ -10,6 +10,7 @@ import { useStore } from '@/stores/useStore';
 import { useLocale, useTranslation, type Locale } from '@/i18n';
 import { useDismissable } from '@/hooks/useDismissable';
 import { isPreviewRoute } from '@/config/previewRoutes';
+import { isHiddenRoute } from '@/config/hiddenRoutes';
 
 // The switcher is hidden until a locale is fully translated: with ~20 of
 // ~900 strings covered, switching produced a mixed-language UI. The i18n
@@ -29,12 +30,12 @@ const PAGE_TITLE_KEYS: Record<string, { key: string; fallback: string }> = {
   '/trade': { key: 'nav.trade', fallback: 'Trade' },
   '/markets': { key: 'nav.markets', fallback: 'Markets' },
   '/portfolio': { key: 'nav.portfolio', fallback: 'Portfolio' },
-  '/account': { key: 'nav.account', fallback: 'Account' },
-  '/vault': { key: 'nav.vault', fallback: 'Maker Vault' },
+  '/account': { key: 'nav.account', fallback: 'Your Account' },
+  '/vault': { key: 'nav.vault', fallback: 'Maker vault' },
   '/leaderboard': { key: 'nav.leaderboard', fallback: 'Leaderboard' },
   '/analytics': { key: 'nav.analytics', fallback: 'Analytics' },
   '/points': { key: 'nav.points', fallback: 'Points' },
-  '/competitions': { key: 'nav.competitions', fallback: 'Competitions' },
+  '/competitions': { key: 'nav.competitions', fallback: 'Competition' },
   '/governance': { key: 'nav.governance', fallback: 'Governance' },
   '/copy-trading': { key: 'nav.copyTrading', fallback: 'Copy Trading' },
   '/sub-accounts': { key: 'nav.subAccounts', fallback: 'Sub-Accounts' },
@@ -42,14 +43,14 @@ const PAGE_TITLE_KEYS: Record<string, { key: string; fallback: string }> = {
   '/api': { key: 'nav.api', fallback: 'API' },
   '/spot': { key: 'nav.spot', fallback: 'Spot' },
   '/options': { key: 'nav.options', fallback: 'Options' },
-  '/whales': { key: 'nav.whales', fallback: 'Whales' },
+  '/whales': { key: 'nav.largeTrades', fallback: 'Large trades' },
   '/ai-agents': { key: 'nav.aiAgents', fallback: 'AI Agents' },
   '/otc': { key: 'nav.otc', fallback: 'OTC' },
   '/create-market': { key: 'nav.createMarket', fallback: 'List Market' },
   '/paper-trading': { key: 'nav.paperTrading', fallback: 'Paper Trading' },
   '/funding-arb': { key: 'nav.fundingArb', fallback: 'Funding Arb' },
   '/testnet': { key: 'nav.testnet', fallback: 'Testnet' },
-  '/stats': { key: 'nav.stats', fallback: 'Stats' },
+  '/stats': { key: 'nav.stats', fallback: 'Network Stats' },
   '/staking': { key: 'nav.staking', fallback: 'Staking' },
   '/feedback': { key: 'nav.feedback', fallback: 'Feedback' },
 };
@@ -60,7 +61,8 @@ export default function Header() {
   const { t } = useTranslation();
   const locale = useLocale((s) => s.locale);
   const setLocale = useLocale((s) => s.setLocale);
-  const entry = PAGE_TITLE_KEYS[pathname];
+  // A hidden path (config/hiddenRoutes.ts) shows the not-found page: no feature name in the bar.
+  const entry = isHiddenRoute(pathname) ? undefined : PAGE_TITLE_KEYS[pathname];
   const marketSymbol = useStore((s) => s.market.symbol);
   // On the terminal itself the path segment is the active market
   // ("TRADE / MRSN-USD"), not the redundant "TRADE / TRADE".
@@ -90,7 +92,7 @@ export default function Header() {
         </h1>
         <Link
           href="/risk"
-          title="Public testnet — trade with caution; bugs may exist. Read the risk disclosure."
+          title="Public testnet: trade with caution; bugs may exist. Read the risk disclosure."
           className="shrink-0 px-1.5 py-[3px] border border-yellow/40 bg-yellow/5 text-yellow text-[9px] font-semibold uppercase tracking-[0.14em] leading-none hover:bg-yellow/15 transition-colors"
         >
           Testnet

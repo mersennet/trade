@@ -9,6 +9,9 @@
   },
   "dependencies": {
     "ethers": "^6.17.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.3"
+  },
+  "overrides": {
+    "ws": "$ws"
   }
 }

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ANNOUNCEMENTS } from '@/config/announcements';
 import { api, type ClobProtocol } from '@/lib/api';
@@ -37,12 +37,20 @@ async function fetchIncident(): Promise<IncidentNotice | null> {
     : null;
 }
 
+// How many entries take turns, and for how long each one stays.
+const ROTATE_MAX = 3;
+const ROTATE_MS = 12_000;
+// Set once the bar had nothing to show, so the next page load does not hold a
+// blank line open for it and then jump when it turns out to be empty again.
+const EMPTY_KEY = 'mersennet-trade_announcements_empty';
+
 /**
- * Announcement line under the header. An active incident notice comes first;
- * otherwise it shows the newest undismissed entry from
- * config/announcements.ts, and dismissing it reveals the next one. It does
- * not rotate — a strip that changes every few seconds on a trading screen
- * pulls the eye away from the book for no reason.
+ * Announcement line under the header. An active incident notice comes first.
+ * Otherwise the three newest entries of config/announcements.ts that apply
+ * take turns on one line, 12 seconds each, with a short fade and nothing
+ * else moving: the line keeps its height, the rotation waits while the
+ * pointer or the keyboard focus is on it, and a visitor who asked for reduced
+ * motion sees the first entry only. Dismissing hides every entry that applies.
  */
 export default function AnnouncementBar() {
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -74,9 +82,11 @@ export default function AnnouncementBar() {
     return () => { alive = false; stop(); clearTimeout(t); };
   }, []);
 
+  const [wasEmpty, setWasEmpty] = useState(false);
   useEffect(() => {
     try {
       setDismissed(JSON.parse(localStorage.getItem('mersennet-trade_announcements_dismissed') || '[]'));
+      setWasEmpty(localStorage.getItem(EMPTY_KEY) === '1');
     } catch { /* ignore */ }
     setHydrated(true);
   }, []);
@@ -91,19 +101,65 @@ export default function AnnouncementBar() {
     return `${when} UTC (live estimate, block ${Number(h).toLocaleString()})`;
   });
 
-  const dismissId = (id: string) => {
-    const next = [...dismissed, id];
+  const dismissIds = (ids: string[]) => {
+    const next = [...new Set([...dismissed, ...ids])];
     setDismissed(next);
-    localStorage.setItem('mersennet-trade_announcements_dismissed', JSON.stringify(next));
+    try { localStorage.setItem('mersennet-trade_announcements_dismissed', JSON.stringify(next)); } catch { /* storage unavailable: lasts for this visit */ }
   };
+  const dismissId = (id: string) => dismissIds([id]);
+
+  // ---- Rotation ----
+  const rotating = active.slice(0, ROTATE_MAX);
+  const count = rotating.length;
+  const [turn, setTurn] = useState(0);
+  // Waits while the pointer rests on the line or the keyboard focus is in it.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
+  const [reducedMotion, setReducedMotion] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const on = () => setReducedMotion(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const showing = hydrated && settled && !(incident && !dismissed.includes(incident.id));
+  useEffect(() => {
+    if (!showing || count < 2 || paused || reducedMotion) return;
+    const t = setInterval(() => setTurn((n) => n + 1), ROTATE_MS);
+    return () => clearInterval(t);
+  }, [showing, count, paused, reducedMotion]);
+  const current = count > 0 ? rotating[reducedMotion ? 0 : turn % count] : null;
+  // A short fade when the entry changes (never on the first one).
+  const lineRef = useRef<HTMLDivElement>(null);
+  const shownId = useRef<string | null>(null);
+  const currentId = showing && current ? current.id : null;
+  useEffect(() => {
+    if (!currentId) return;
+    const first = shownId.current === null;
+    const changed = shownId.current !== currentId;
+    shownId.current = currentId;
+    if (first || !changed || reducedMotion) return;
+    lineRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: 'ease-out' });
+  }, [currentId, reducedMotion]);
+
+  // Remember whether the bar had anything to show (see EMPTY_KEY).
+  useEffect(() => {
+    if (!hydrated || !settled) return;
+    try {
+      if (active.length === 0) localStorage.setItem(EMPTY_KEY, '1');
+      else localStorage.removeItem(EMPTY_KEY);
+    } catch { /* ignore */ }
+  }, [hydrated, settled, active.length]);
 
   // Until the first /protocol answer says what the line shows, keep its height
-  // with an empty line, so the page does not jump down when it appears — unless
-  // this visitor has dismissed everything there is to show.
+  // with an empty line, so the page does not jump down when it appears. Not
+  // for a visitor whose bar was empty last time (everything dismissed).
   if (!hydrated || !settled) {
-    if (hydrated && ANNOUNCEMENTS.every((a) => dismissed.includes(a.id))) return null;
+    if (hydrated && (wasEmpty || ANNOUNCEMENTS.every((a) => dismissed.includes(a.id)))) return null;
     return (
-      <div aria-hidden className="bg-surface border-b border-border px-3 md:px-4 py-1.5 flex items-center gap-2 text-[10.5px]">
+      <div aria-hidden className="bg-surface border-b border-border px-3 md:px-4 py-1.5 flex items-center gap-2 text-[12px]">
         <span className="text-primary font-bold shrink-0 select-none">&gt;&gt;</span>
         <p className="text-muted truncate">&nbsp;</p>
       </div>
@@ -113,17 +169,17 @@ export default function AnnouncementBar() {
   if (incident && !dismissed.includes(incident.id)) {
     const tone = INCIDENT_TONE[incident.severity];
     return (
-      <div className={`${tone.line} border-b px-3 md:px-4 py-1.5 pr-8 flex items-start gap-2 text-[10.5px] relative`} role="status">
+      <div className={`${tone.line} border-b px-3 md:px-4 py-1.5 pr-8 flex items-start gap-2 text-[12px] relative`} role="status">
         <span className={`${tone.text} font-bold shrink-0 select-none`}>!!</span>
         <p className="text-foreground leading-snug">
-          <span className={`${tone.text} font-bold uppercase tracking-[0.08em] text-[10px] mr-2`}>{incident.title}</span>
+          <span className={`${tone.text} font-bold mr-2`}>{incident.title}</span>
           {incident.text}
           <span className="text-dim"> Posted {formatUtcShort(incident.since)} UTC.</span>
           <a
             href={incident.link || 'https://status.mersennet.com'}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-2 text-primary-bright font-semibold uppercase tracking-[0.08em] text-[10px] hover:underline whitespace-nowrap"
+            className="ml-2 text-primary-bright font-semibold hover:underline whitespace-nowrap"
           >
             Live status →
           </a>
@@ -137,26 +193,58 @@ export default function AnnouncementBar() {
     );
   }
 
-  if (active.length === 0) return null;
-  const current = active[0];
-  const dismiss = () => dismissId(current.id);
+  if (!current) return null;
+  const position = (reducedMotion ? 0 : turn % count) + 1;
+  const text = withEtas(current.text);
+  // Phone line: the short form when the entry has one, else the lead and the text, cut with an ellipsis.
+  const phoneText = current.short || (current.lead ? `${current.lead} ${text}` : text);
 
   return (
-    // Terminal system-message line: left-aligned, prompt-prefixed, quiet.
-    <div className="bg-surface border-b border-border px-3 md:px-4 py-1.5 flex items-center gap-2 text-[10.5px] relative">
-      <span className="text-primary font-bold shrink-0 select-none">&gt;&gt;</span>
-      {current.lead && (
-        <span className="text-primary-bright font-bold uppercase tracking-[0.08em] text-[10px] shrink-0">{current.lead}</span>
-      )}
-      <p className="text-muted truncate">{withEtas(current.text)}</p>
-      {current.link && (
-        <Link href={current.link.href} className="text-primary-bright font-semibold uppercase tracking-[0.08em] text-[10px] hover:underline shrink-0">
-          {current.link.label} →
-        </Link>
+    // One quiet line: left-aligned, prompt-prefixed. Every entry is a single
+    // line of the same height, so a change of entry moves nothing below it.
+    <div
+      className="bg-surface border-b border-border px-3 md:px-4 py-1.5 pr-9 flex items-center gap-2 text-[12px] relative"
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false); }}
+      data-testid="announcement-bar"
+      data-announcement={current.id}
+    >
+      <span aria-hidden className="text-primary font-bold shrink-0 select-none">&gt;&gt;</span>
+      <div ref={lineRef} className="flex items-center gap-2 min-w-0 flex-1">
+        {/* Phone: the short form, and the whole line is the link. */}
+        {current.link ? (
+          <Link href={current.link.href} className="sm:hidden flex items-center gap-1.5 min-w-0 text-muted">
+            <span className="truncate">{phoneText}</span>
+            <span aria-hidden className="text-primary-bright font-semibold shrink-0">→</span>
+          </Link>
+        ) : (
+          <p className="sm:hidden text-muted truncate">{phoneText}</p>
+        )}
+        {/* Wider screens: the full sentence and a named link. */}
+        {current.lead && (
+          <span className="hidden sm:inline text-primary-bright font-bold shrink-0">{current.lead}</span>
+        )}
+        <p className="hidden sm:block text-muted truncate" title={text}>{text}</p>
+        {current.link && (
+          <Link href={current.link.href} className="hidden sm:inline text-primary-bright font-semibold hover:underline shrink-0">
+            {current.link.label} →
+          </Link>
+        )}
+      </div>
+      {count > 1 && !reducedMotion && (
+        <button
+          type="button"
+          onClick={() => setTurn((n) => n + 1)}
+          aria-label={`Next announcement (${position} of ${count} showing)`}
+          title="Next announcement"
+          className="hidden sm:inline-flex items-center shrink-0 px-1.5 rounded text-dim hover:text-foreground hover:bg-surface-2 font-mono tabular-nums transition-colors"
+        >{position}/{count}</button>
       )}
       <button
-        onClick={dismiss}
-        aria-label="Dismiss announcement"
+        onClick={() => dismissIds(active.map((a) => a.id))}
+        aria-label="Dismiss announcements"
         className="absolute right-1 top-1/2 -translate-y-1/2 min-w-6 min-h-6 flex items-center justify-center text-dim hover:text-foreground transition-colors text-sm"
       >×</button>
     </div>

@@ -24,8 +24,8 @@ const TREASURY = (process.env.FEE_TREASURY || '0xacACE2b290334e45f2db8Bd819BB4b6
 // Wallets we run that excluded_addresses does not list as bots.
 const OPS_WALLETS = (process.env.OPS_WALLETS || '0xecef1bb56f77fad9ed34b2fb4300393ace974ee6')
   .toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
-// Trading is free on the testnet; the schedule planned for mainnet charges takers 0.035%.
-const PLANNED_TAKER_FEE = 0.00035;
+// Trading is free on this testnet; the planned base taker fee is 0.06% (admin estimate only).
+const PLANNED_TAKER_FEE = 0.0006;
 const PAYERS = ['users', 'flagged', 'ours'];
 const DAY_S = 86_400;
 const REFRESH_MS = 5 * 60_000;

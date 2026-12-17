@@ -42,7 +42,12 @@ export interface PlacedOrder {
   price: string;
   size: string;
   tif: Tif;
+  /** The block the transaction is in, from its receipt; null when the receipt did not say. */
+  blockNumber?: number | null;
 }
+
+/** What `onSent` is told: the hash the chain accepted and the order as encoded (chain units). */
+export interface SentOrderTx { txHash: string; price: string; size: string }
 
 /** Maker-order options for placeOrderExt (post-only / good-till-date). */
 export interface MakerFlags {
@@ -103,12 +108,12 @@ export async function marketableLimitPrice(
   const slip = Math.max(0, slippagePct) / 100;
   if (isBuy) {
     const ref = bestAsk || markFallback;
-    if (!ref) throw new Error('No ask-side liquidity or mark price — cannot place a market buy right now.');
+    if (!ref) throw new Error('No ask-side liquidity or mark price: cannot place a market buy right now.');
     // Cross the best ask by at least one tick, then widen by slippage.
     return String(Math.max(Math.ceil(ref * (1 + slip)), Math.ceil(ref) + 1) / scale);
   }
   const ref = bestBid || markFallback;
-  if (!ref) throw new Error('No bid-side liquidity or mark price — cannot place a market sell right now.');
+  if (!ref) throw new Error('No bid-side liquidity or mark price: cannot place a market sell right now.');
   // Cross the best bid by at least one tick (floor to 1), then widen by slippage.
   return String(Math.max(1, Math.min(Math.floor(ref * (1 - slip)), Math.floor(ref) - 1)) / scale);
 }
@@ -132,6 +137,10 @@ export async function placeOrderOnChain(
     // Optional session key (no-popup signing). When set, signs with this key
     // directly against the chain RPC and ignores `signerSource`.
     sessionKey?: string;
+    // Told once the chain has accepted the transaction (its hash is known),
+    // before the receipt is awaited: the order form's status line shows "Sent"
+    // from here. Only a listener: it cannot change or fail the order.
+    onSent?: (sent: SentOrderTx) => void;
   },
 ): Promise<PlacedOrder> {
   const { ethers } = await import('ethers');
@@ -156,7 +165,7 @@ export async function placeOrderOnChain(
   // a different size than the user confirmed (0.5 → 1 is twice as much).
   const sizeNum = Number(String(params.sizeBase).trim());
   if (!Number.isInteger(sizeNum)) {
-    throw new Error(`Sizes are whole units on this market (lot 1): ${params.sizeBase} would be rounded — use ${Math.floor(sizeNum)} or ${Math.ceil(sizeNum)}.`);
+    throw new Error(`Sizes are whole units on this market (lot 1): ${params.sizeBase} would be rounded. Use ${Math.floor(sizeNum)} or ${Math.ceil(sizeNum)}.`);
   }
   const size = toChainUnits(params.sizeBase);
   if (BigInt(size) <= BigInt(0)) throw new Error('Size must be > 0');
@@ -201,6 +210,7 @@ export async function placeOrderOnChain(
     data,
     gasLimit: 300_000,
   });
+  try { params.onSent?.({ txHash: tx.hash, price, size }); } catch { /* a listener never breaks the order */ }
   const receipt = await waitMined(tx);
   if (receipt && receipt.status === 0) {
     throw new Error('The order book refused this order after it was sent (the book moved between the check and the block). Nothing was placed; try again.');
@@ -213,6 +223,7 @@ export async function placeOrderOnChain(
     price,
     size,
     tif,
+    blockNumber: receipt && typeof receipt.blockNumber === 'number' ? receipt.blockNumber : null,
   };
 }
 
@@ -311,12 +322,12 @@ async function explainRefusal(
     ]);
     const market = (markets || []).find((m) => Number(m.id) === order.marketId);
     if (market && market.status && /halt|paused|closed/i.test(String(market.status))) {
-      return `This market is ${String(market.status).toLowerCase()} — orders are not being accepted right now.`;
+      return `This market is ${String(market.status).toLowerCase()}: orders are not being accepted right now.`;
     }
     const tick = market?.tickSize ? BigInt(market.tickSize) : 0n;
     const lot = market?.lotSize ? BigInt(market.lotSize) : 0n;
-    if (tick > 0n && order.price % tick !== 0n) return 'The price is not on this market\'s tick — round it to the nearest tick and try again.';
-    if (lot > 0n && order.size % lot !== 0n) return 'The size is not a multiple of this market\'s lot — round it and try again.';
+    if (tick > 0n && order.price % tick !== 0n) return 'The price is not on this market\'s tick. Round it to the nearest tick and try again.';
+    if (lot > 0n && order.size % lot !== 0n) return 'The size is not a multiple of this market\'s lot. Round it and try again.';
     const imr = Number(protocol?.initialMarginBps || 0);
     if (imr > 0) {
       const scale = BigInt(market?.priceScale || protocol?.markets?.find((m) => Number(m.id) === order.marketId)?.priceScale || 1);
@@ -327,7 +338,7 @@ async function explainRefusal(
         return `Not enough collateral: this order needs ${required.toLocaleString()} MRSN of initial margin (${imr / 100}% of ${notional.toLocaleString()} notional) and the account holds ${collateral.toLocaleString()} MRSN. Deposit more or reduce the size.`;
       }
     }
-    if (order.postOnly) return 'Post-only: this price would cross the book and take liquidity — move the price or disable Post Only.';
+    if (order.postOnly) return 'Post-only: this price would cross the book and take liquidity. Move the price or disable Post Only.';
     if (order.tif === 'Fok') return 'Fill-or-kill: the book cannot fill the whole size at this price right now.';
     return 'The order book would refuse this order (no reason available from the node yet). Check the size, price and your collateral, then try again.';
   } catch {
@@ -353,7 +364,7 @@ export async function createMarketOnChain(
   const signer = await p.getSigner();
 
   const symbol = params.symbol.trim().toUpperCase();
-  if (!symbol || symbol.length > 20) throw new Error('Symbol must be 1–20 characters');
+  if (!symbol || symbol.length > 20) throw new Error('Symbol must be 1-20 characters');
   const tick = toChainUnits(params.tickSize);
   const lot = toChainUnits(params.lotSize);
   if (BigInt(tick) <= 0n || BigInt(lot) <= 0n) throw new Error('Tick and lot must be > 0');
@@ -412,7 +423,7 @@ export async function cancelOrderOnChain(
   });
   const receipt = await waitMined(tx);
   if (receipt && receipt.status === 0) {
-    throw new Error('The order book refused the cancel — the order has probably filled or been cancelled already.');
+    throw new Error('The order book refused the cancel: the order has probably filled or been cancelled already.');
   }
   return tx.hash;
 }
@@ -422,9 +433,9 @@ export async function cancelOrderOnChain(
  * transaction reverted; report that as a status-0 receipt so callers can say
  * what happened in words.
  */
-async function waitMined(tx: { wait: (confirms?: number) => Promise<unknown> }): Promise<{ status?: number | null } | null> {
+async function waitMined(tx: { wait: (confirms?: number) => Promise<unknown> }): Promise<{ status?: number | null; blockNumber?: number | null } | null> {
   try {
-    return (await tx.wait(1)) as { status?: number | null } | null;
+    return (await tx.wait(1)) as { status?: number | null; blockNumber?: number | null } | null;
   } catch (e) {
     if ((e as { code?: string }).code === 'CALL_EXCEPTION') return { status: 0 };
     throw e;

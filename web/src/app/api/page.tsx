@@ -8,6 +8,7 @@ const ENDPOINTS = [
   { method: 'GET', path: '/markets', desc: 'List all markets' },
   { method: 'GET', path: '/markets/:id/orderbook', desc: 'Get order book' },
   { method: 'GET', path: '/markets/:id/ticker', desc: 'Get ticker data' },
+  { method: 'GET', path: '/markets/tickers', desc: 'Tickers of every market in one response (alias: /tickers)' },
   { method: 'GET', path: '/candles/:id?resolution=1h', desc: 'Get OHLCV candles' },
   { method: 'GET', path: '/trades/:marketId', desc: 'Get recent trades' },
   { method: 'GET', path: '/positions/:address', desc: 'Get open positions' },
@@ -17,8 +18,6 @@ const ENDPOINTS = [
   { method: 'GET', path: '/leaderboard', desc: 'Get leaderboard rankings' },
   { method: 'GET', path: '/points/:address', desc: 'Get points balance' },
   { method: 'GET', path: '/vault/state', desc: 'Get vault TVL and APY' },
-  { method: 'GET', path: '/staking/state', desc: 'Get staking stats' },
-  { method: 'GET', path: '/competitions', desc: 'List competitions' },
   { method: 'GET', path: '/builder-codes', desc: 'List builder codes' },
   { method: 'GET', path: '/builder-codes/message', desc: 'Text the owner signs to create a code (?owner=&code=&label=)' },
   { method: 'POST', path: '/builder-codes', desc: 'Create a code: { owner, code, label, issuedAt, signature } signed by the owner' },
@@ -27,18 +26,12 @@ const ENDPOINTS = [
   { method: 'GET', path: '/protocol/switches', desc: 'Upcoming protocol switches with ETAs from the observed block time' },
   { method: 'GET', path: '/protocol/upgrades', desc: 'Protocol upgrades: upcoming (live + announced estimate) and completed (actual activation time vs the estimate on record)' },
   { method: 'GET', path: '/nodes/builds', desc: 'Build/version of every reachable node vs the current release' },
-  { method: 'GET', path: '/spot', desc: 'List spot markets' },
-  { method: 'POST', path: '/spot/order', desc: 'Place spot order (preview — writes disabled)' },
-  { method: 'GET', path: '/options/chains', desc: 'Option chains' },
-  { method: 'POST', path: '/options/order', desc: 'Place option order (preview — writes disabled)' },
-  { method: 'GET', path: '/prelaunch', desc: 'Pre-launch markets' },
-  { method: 'GET', path: '/whales/activity', desc: 'Whale activity feed' },
-  { method: 'POST', path: '/agents', desc: 'Create AI trading agent (preview — writes disabled)' },
-  { method: 'POST', path: '/otc/rfq', desc: 'Request for quote (preview — writes disabled)' },
-  { method: 'GET', path: '/bridge/chains', desc: 'Bridge chains (disabled — bridge not live)' },
+  { method: 'GET', path: '/account/:address/analytics', desc: 'A wallet\'s own fills per day, market and hour, taker and maker shares (?range=24h|7d|30d|all)' },
+  { method: 'GET', path: '/whales/activity', desc: 'Large fills by people, bots and the Maker Vault left out (?market=&min=&hours=&limit=)' },
+  { method: 'GET', path: '/whales/today', desc: 'Last 24 hours: the largest fills by people and the most active traders' },
+  { method: 'GET', path: '/competitions/sprint', desc: 'The weekly sprint: full standings, the board by result, past winners (?address= adds that wallet\'s places)' },
+  { method: 'GET', path: '/bridge/chains', desc: 'Bridge chains (disabled: bridge not live)' },
   { method: 'GET', path: '/oracle/prices', desc: 'Oracle price feeds' },
-  { method: 'POST', path: '/paper/order', desc: 'Paper trade order (preview — writes disabled)' },
-  { method: 'GET', path: '/funding-arb/comparison', desc: 'Funding rate comparison' },
   { method: 'GET', path: '/health', desc: 'Health check' },
 ];
 
@@ -53,7 +46,7 @@ export default function ApiPage() {
   return (
     <div className="page-shell space-y-8">
       <div className="text-center mb-8">
-        <h1 className="page-title">Mersennet Trade API</h1>
+        <h1 className="page-title">Mersennet API How To</h1>
         <p className="page-sub mx-auto">REST + WebSocket API for trading bots and integrations</p>
       </div>
 
@@ -74,10 +67,12 @@ export default function ApiPage() {
         <h3 className="text-xs font-medium text-foreground uppercase tracking-wider mb-3">Quick Start</h3>
         <p className="text-xs text-dim mb-3">
           Market data is served over REST/WebSocket, but <span className="text-foreground">orders are signed
-          transactions</span> to the on-chain CLOB precompile — the API rejects unsigned order submission
+          transactions</span> to the on-chain CLOB precompile: the API rejects unsigned order submission
           with <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">SIGNED_ORDER_REQUIRED</code>.
-          The TypeScript SDK (<code className="bg-surface-2 px-1 py-0.5 rounded font-mono">@mersennet/sdk</code>)
-          is not yet published to npm — build it from the monorepo&apos;s <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">sdk-ts/</code> package.
+          SDKs wrap this for you: TypeScript <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">npm install @mersennet/sdk</code>,
+          Python <code className="bg-surface-2 px-1 py-0.5 rounded font-mono">pip install mersennet-sdk</code>, and Go
+          (<code className="bg-surface-2 px-1 py-0.5 rounded font-mono">github.com/mersennet/sdk-go</code>); guides at{' '}
+          <a href="https://docs.mersennet.com" target="_blank" rel="noopener" className="text-primary hover:underline">docs.mersennet.com</a>.
         </p>
         <pre className="bg-surface-2 rounded-lg p-4 text-xs text-foreground overflow-x-auto font-mono">
 {`// Place an order: signed tx to the CLOB precompile (ethers v6)
@@ -94,14 +89,16 @@ const provider = new ethers.JsonRpcProvider(RPC_URL);
 const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, provider);
 const clob = new ethers.Contract(CLOB_PRECOMPILE, CLOB_ABI, wallet);
 
-// Buy 1 unit at price 65000 on market 1. tif: 0 = Gtc, 1 = Ioc, 2 = Fok.
-// Prices/sizes are plain integer chain units (no decimal scaling).
+// Bid for 1 BTC at 65,000 USD on market 2 (BTC). tif: 0 = Gtc, 1 = Ioc, 2 = Fok.
+// Sizes are whole units. A price is a whole number of USD times the market's
+// priceScale (GET /protocol lists it per market: 1 for BTC, 100 for MRSN, so
+// 115.25 USD per MRSN is sent as 11525).
 // Explicit gasLimit: eth_estimateGas reverts for accounts without collateral.
-const tx = await clob.placeOrder(1, true, 65000, 1, 0, { gasLimit: 300_000 });
+const tx = await clob.placeOrder(2, true, 65000, 1, 0, { gasLimit: 300_000 });
 await tx.wait();
 
 // Market data: plain REST reads (no signing)
-const markets = await fetch('https://trade.mersennet.com/markets').then(r => r.json());
+const markets = await fetch('https://trade.mersennet.com/api/v1/markets').then(r => r.json());
 
 // WebSocket stream
 const ws = new WebSocket('${WS_URL}');
@@ -113,6 +110,11 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-border">
           <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">REST Endpoints</h3>
+          <p className="text-xs text-dim mt-1.5">
+            The read endpoints, their parameters and every response field are described in{' '}
+            <a href={`${API_BASE}/openapi.json`} target="_blank" rel="noopener" data-openapi-link className="text-primary hover:underline">openapi.json</a>{' '}
+            (OpenAPI 3.1).
+          </p>
         </div>
         <div className="divide-y divide-border">
           {ENDPOINTS.map((e) => (
@@ -137,10 +139,10 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
         <div className="divide-y divide-border text-xs">
           {[
             ['200', 'JSON body. Market ids are numeric (see /markets); candles also accept a symbol such as MRSN-USD.'],
-            ['400', '{ "error": "Invalid parameter", "detail"?: string } — a non-numeric id, malformed timestamp or out-of-range number.'],
-            ['404', '{ "error": "Not found" } — unknown route or market.'],
-            ['429', '{ "error": "Too many requests…" } — per-IP budget exhausted; RateLimit-Remaining / RateLimit-Reset headers say when to retry.'],
-            ['500', '{ "error": "Internal error" } — logged server-side; report persistent ones via Feedback.'],
+            ['400', '{ "error": "Invalid parameter", "detail"?: string }: a non-numeric id, malformed timestamp or out-of-range number.'],
+            ['404', '{ "error": "Not found" }: unknown route or market.'],
+            ['429', '{ "error": "Too many requests…" }: per-IP budget exhausted; RateLimit-Remaining / RateLimit-Reset headers say when to retry.'],
+            ['500', '{ "error": "Internal error" }: logged server-side; report persistent ones via Feedback.'],
           ].map(([code, text]) => (
             <div key={code} className="flex items-start gap-3 px-4 py-2.5">
               <span className={cn('w-10 font-mono font-bold', code === '200' ? 'text-green' : code === '500' ? 'text-red' : 'text-yellow')}>{code}</span>
@@ -149,7 +151,7 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
           ))}
         </div>
         <div className="px-4 py-3 border-t border-border text-xs text-dim">
-          WebSocket: frames up to 16 KiB, at most 64 channels per connection; the server closes with 1009 (frame too large) or 1013 (busy — retry with backoff).
+          WebSocket: frames up to 16 KiB, at most 64 channels per connection; the server closes with 1009 (frame too large) or 1013 (busy, retry with backoff).
         </div>
       </div>
 
@@ -176,8 +178,8 @@ ws.onmessage = (e) => console.log(JSON.parse(e.data));`}
       <div className="bg-surface border border-border rounded-xl p-4 space-y-2">
         <h3 className="text-xs font-medium text-foreground uppercase tracking-wider">Authentication</h3>
         <p className="text-sm text-dim">
-          No API key. Every read endpoint is public (600 requests per minute per IP). Everything that changes state — orders, collateral,
-          agent keys, staking, vault deposits — is a transaction you sign with your own wallet and send to the chain; this API never holds
+          No API key. Every read endpoint is public (600 requests per minute per IP). Everything that changes state (orders, collateral,
+          agent keys, staking, vault deposits) is a transaction you sign with your own wallet and send to the chain; this API never holds
           keys and cannot act for you. For bots, use the <a href="https://docs.mersennet.com/developers/sdks/javascript/" target="_blank" rel="noopener" className="text-primary hover:underline">TypeScript</a>,{' '}
           <a href="https://docs.mersennet.com/developers/sdks/python/" target="_blank" rel="noopener" className="text-primary hover:underline">Python</a> or{' '}
           <a href="https://docs.mersennet.com/developers/sdks/go/" target="_blank" rel="noopener" className="text-primary hover:underline">Go</a> SDK, or sign <code className="bg-surface-2 px-1.5 py-0.5 rounded text-xs font-mono text-foreground">placeOrder</code> calldata yourself (see <a href="https://docs.mersennet.com/developers/tutorials/trade-via-sdk/" target="_blank" rel="noopener" className="text-primary hover:underline">Trade via SDK</a>).

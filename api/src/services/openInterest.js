@@ -25,12 +25,33 @@ function signed(hex) {
   return v;
 }
 
-async function traders() {
-  const { rows } = await pool.query(
-    `SELECT DISTINCT a FROM (SELECT maker AS a FROM trades UNION SELECT taker AS a FROM trades) t WHERE a IS NOT NULL`,
-  );
-  return rows.map((r) => r.a).filter((a) => /^0x[0-9a-fA-F]{40}$/.test(a));
+/**
+ * Every address that has ever traded, kept incrementally: the first call reads
+ * the whole table once, later calls only the rows added since (by trades.id),
+ * so the 60 s refresh no longer scans 5M+ rows each time. An address whose rows
+ * were removed by a rewind stays in the set; its chain account then simply has
+ * no positions.
+ */
+function createTraderSet(query) {
+  const known = new Set();
+  let lastId = 0;
+  return async function traders() {
+    const top = Number((await query('SELECT COALESCE(MAX(id), 0) AS m FROM trades')).rows[0]?.m || 0);
+    if (top > lastId) {
+      const { rows } = await query(
+        `SELECT DISTINCT a FROM (
+           SELECT maker AS a FROM trades WHERE id > $1 AND id <= $2
+           UNION SELECT taker AS a FROM trades WHERE id > $1 AND id <= $2
+         ) t WHERE a IS NOT NULL`,
+        [lastId, top]
+      );
+      for (const r of rows) if (/^0x[0-9a-fA-F]{40}$/.test(r.a)) known.add(r.a.toLowerCase());
+      lastId = top;
+    }
+    return [...known];
+  };
 }
+const traders = createTraderSet((sql, params) => pool.query(sql, params));
 
 async function compute() {
   const addrs = await traders();
@@ -87,4 +108,4 @@ function start() {
   setInterval(() => refresh(true).catch(() => {}), REFRESH_MS);
 }
 
-module.exports = { start, refresh, openInterest };
+module.exports = { start, refresh, openInterest, createTraderSet };

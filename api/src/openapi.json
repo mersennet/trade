@@ -1,0 +1,940 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Mersennet Trade API",
+    "version": "1.0.0",
+    "summary": "Public read endpoints of the Mersennet Trade terminal.",
+    "description": "Market data, trades, accounts and network figures of Mersennet Trade, a perpetuals exchange whose order book runs on the Mersennet chain (public testnet, chain id 131071, a block every 2 seconds).\n\nEvery endpoint here is a public GET. No API key is needed. The limit is 600 requests per minute per IP; the RateLimit-Remaining and RateLimit-Reset response headers say where you stand.\n\nUnits, unless a field says otherwise:\n- Prices are in USD per one unit of the base asset (for example USD per BTC).\n- Sizes are in units of the base asset. Orders are whole units on every market today (lot 1).\n- Notional and volume figures are in USD (price times size).\n- Balances, collateral, results, vault and staking figures are in MRSN, the chain's native token, which is also the collateral.\n- Block numbers and trade ids come from 64-bit columns and arrive as strings in trade objects.\n- Times are ISO 8601 strings in UTC, except `timestamp` fields (Unix milliseconds) and candle `time` (Unix seconds).\n\nThis file does not cover placing orders. An order is a transaction your wallet signs and sends to the order book precompile on the chain (0x0000000000000000000000000000000000000100). See https://docs.mersennet.com for the SDKs.\n\nThis is a testnet: MRSN here has no value, and the testnet charges no trading fee."
+  },
+  "servers": [
+    { "url": "https://trade.mersennet.com/api/v1", "description": "Public testnet (chain id 131071)" }
+  ],
+  "tags": [
+    { "name": "Markets", "description": "Listed markets, order books, tickers and candles." },
+    { "name": "Trades", "description": "Fills, by market and by address." },
+    { "name": "Accounts", "description": "What one address holds and earned." },
+    { "name": "Network", "description": "Exchange totals, rankings, protocol parameters and the vault." },
+    { "name": "Meta", "description": "This description." }
+  ],
+  "paths": {
+    "/markets": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "listMarkets",
+        "summary": "List the markets",
+        "description": "Every listed market. The list follows the chain: a market created on chain appears here within about 10 seconds.",
+        "responses": {
+          "200": {
+            "description": "The listed markets.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MarketList" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/markets/tickers": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "listTickers",
+        "summary": "Tickers of every market",
+        "description": "The ticker of every listed market in one response, in the order of /markets. Each entry carries the fields of /markets/{marketId}/ticker plus the market's symbol. The figures come from the same caches as the single ticker: book top and mark price follow each block, the 24 hour figures are refreshed every 30 seconds and open interest every minute.",
+        "responses": {
+          "200": {
+            "description": "One ticker per listed market.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TickerList" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ChainUnavailable" }
+        }
+      }
+    },
+    "/tickers": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "listTickersAlias",
+        "summary": "Tickers of every market (alias)",
+        "description": "The same response as /markets/tickers.",
+        "responses": {
+          "200": {
+            "description": "One ticker per listed market.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TickerList" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ChainUnavailable" }
+        }
+      }
+    },
+    "/markets/{marketId}/ticker": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "getTicker",
+        "summary": "Ticker of one market",
+        "description": "Best bid and ask, mark price and the figures of the last 24 hours for one market. The 24 hour figures are refreshed every 30 seconds. An id that is not listed answers a ticker of zeros, not a 404.",
+        "parameters": [{ "$ref": "#/components/parameters/MarketId" }],
+        "responses": {
+          "200": {
+            "description": "The market's ticker.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticker" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidParameter" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ChainUnavailable" }
+        }
+      }
+    },
+    "/markets/{marketId}/orderbook": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "getOrderBook",
+        "summary": "Order book of one market",
+        "description": "The resting orders of one market as price levels, refreshed with each block. An id that is not listed answers an empty book.",
+        "parameters": [{ "$ref": "#/components/parameters/MarketId" }],
+        "responses": {
+          "200": {
+            "description": "The book's price levels.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderBookResponse" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/candles/{market}": {
+      "get": {
+        "tags": ["Markets"],
+        "operationId": "getCandles",
+        "summary": "Candles of one market",
+        "description": "Open, high, low, close and volume per interval, oldest first. Without `from` and `to` the window is the last 24 hours. When the window holds more candles than `limit`, the newest are returned.",
+        "parameters": [
+          {
+            "name": "market",
+            "in": "path",
+            "required": true,
+            "description": "The market's numeric id, or its symbol in any of these forms: BTC/USD (URL-encoded), BTC-USD, BTC.",
+            "schema": { "type": "string" },
+            "examples": { "id": { "value": "2" }, "symbol": { "value": "BTC-USD" } }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "Length of one candle.",
+            "schema": { "type": "string", "enum": ["1m", "5m", "15m", "1h", "4h", "1d", "1w"], "default": "1h" }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "description": "Alias of `resolution`. Used only when `resolution` is absent.",
+            "schema": { "type": "string", "enum": ["1m", "5m", "15m", "1h", "4h", "1d", "1w"] }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Start of the window as a Unix time, in milliseconds or seconds. Default: 24 hours ago.",
+            "schema": { "type": "number" }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "End of the window as a Unix time, in milliseconds or seconds. Default: now.",
+            "schema": { "type": "number" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most candles to return.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 2000, "default": 500 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The candles of the window.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CandleList" } } }
+          },
+          "400": {
+            "description": "A resolution that is not offered, or a `from` or `to` that is not a number.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "404": {
+            "description": "No listed market has this id or symbol.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/trades/{marketId}": {
+      "get": {
+        "tags": ["Trades"],
+        "operationId": "listMarketTrades",
+        "summary": "Trades of one market",
+        "description": "The fills of one market, newest first.",
+        "parameters": [
+          { "$ref": "#/components/parameters/MarketId" },
+          { "$ref": "#/components/parameters/TradeLimit" },
+          { "$ref": "#/components/parameters/Offset" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of trades and the number of trades the market has in all.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MarketTrades" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidParameter" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/trades/user/{address}": {
+      "get": {
+        "tags": ["Trades"],
+        "operationId": "listAddressTrades",
+        "summary": "Trades of one address",
+        "description": "The fills in which the address was the taker or the maker, newest first. `side` is the taker's side: when the address is the maker, it traded the opposite side.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Address" },
+          { "$ref": "#/components/parameters/TradeLimit" },
+          { "$ref": "#/components/parameters/Offset" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the address's trades.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AddressTrades" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/trades/export/{address}": {
+      "get": {
+        "tags": ["Trades"],
+        "operationId": "exportAddressTrades",
+        "summary": "Trades of one address as CSV",
+        "description": "Every fill of the address as a CSV file, newest first. Columns: Date (ISO 8601, UTC), Market (symbol), Side (buy or sell as the address traded it), Price (USD), Size (base asset), Notional (USD, price times size), Role (taker or maker), Block. There is no fee column: the testnet charges no trading fee.",
+        "parameters": [{ "$ref": "#/components/parameters/Address" }],
+        "responses": {
+          "200": {
+            "description": "The CSV file. The first line is the header.",
+            "content": {
+              "text/csv": {
+                "schema": { "type": "string" },
+                "example": "Date,Market,Side,Price,Size,Notional,Role,Block\n2026-12-10T18:51:50.000Z,SOL/USD,sell,59.06,4,236.24,maker,4962244"
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/leaderboard": {
+      "get": {
+        "tags": ["Network"],
+        "operationId": "getLeaderboard",
+        "summary": "Trader ranking",
+        "description": "Traders ranked by result, return, volume or number of trades over a period. The network's own bot wallets are left out.",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "description": "The window the figures cover.",
+            "schema": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"], "default": "alltime" }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "The figure to rank by, highest first: `pnl` (result in MRSN), `pnl_pct` (return on deposits), `volume` (USD) or `trade_count`.",
+            "schema": { "type": "string", "enum": ["pnl", "volume", "trade_count", "pnl_pct"], "default": "pnl" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": { "type": "integer", "maximum": 200, "default": 50 }
+          },
+          { "$ref": "#/components/parameters/Offset" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the ranking.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Leaderboard" } } }
+          },
+          "400": {
+            "description": "A period or sort that is not offered.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/stats": {
+      "get": {
+        "tags": ["Network"],
+        "operationId": "getStats",
+        "summary": "Exchange totals",
+        "description": "Volume, trade and trader counts, open interest and the MRSN held by the vault, by stakers and by the insurance fund. The sums are recomputed every 30 seconds (the all-time and 7-day figures every 5 minutes); `statsAgeMs` says how old they are.",
+        "responses": {
+          "200": {
+            "description": "The exchange's totals.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Stats" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/protocol": {
+      "get": {
+        "tags": ["Network"],
+        "operationId": "getProtocol",
+        "summary": "Order book parameters on chain",
+        "description": "The order book's live parameters as the node reports them (`mersennet_orders_getProtocol`): margin requirements, the price scale of each market, the block heights at which rule changes took effect, and the network fee split. Passed through from the node, so a node release can add fields. Amounts the node reports as hex strings are left as they are.",
+        "responses": {
+          "200": {
+            "description": "The protocol state at `height`.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Protocol" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": {
+            "description": "The node could not be reached.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/account/{address}/summary": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "getAccountSummary",
+        "summary": "What one address earned, by product",
+        "description": "The result of one address in MRSN for each product: the exchange (trading), the Maker Vault, staking, running a node, and referrals, with a total. A product that cannot be read right now has `error` set and null figures, and `complete` is false. Cached for 30 seconds.",
+        "parameters": [{ "$ref": "#/components/parameters/Address" }],
+        "responses": {
+          "200": {
+            "description": "The address's summary.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccountSummary" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidAddress" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ChainUnavailable" }
+        }
+      }
+    },
+    "/account/{address}/history": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "getAccountHistory",
+        "summary": "Exchange result of one address over time",
+        "description": "Snapshots of the address's exchange result (the Exchange figure of the summary), oldest first, for charts. Snapshots exist for addresses on the leaderboard: one point per hour for the last 31 days and one per day before that, with the newest refreshed every `updateMinutes`. Any other address answers an empty list. Without `range` or `since` the whole history is returned.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Address" },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "Return the points from the snapshot the change over this range is measured from.",
+            "schema": { "type": "string", "enum": ["24h", "7d", "30d", "all"] }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Like `range`, from a given time: ISO 8601, or Unix milliseconds or seconds. Wins over `range`.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The address's result history.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccountHistory" } } }
+          },
+          "400": {
+            "description": "The address is not a 20-byte hex address, or `range` or `since` cannot be read.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/points/{address}": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "getPoints",
+        "summary": "Points of one address",
+        "description": "The address's points for a season, by source, with its tier, its rank and its 50 newest point entries. An address with no points answers zeros.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Address" },
+          {
+            "name": "season",
+            "in": "query",
+            "description": "The season number.",
+            "schema": { "type": "integer", "default": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The address's points.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Points" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidAddress" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/vault/state": {
+      "get": {
+        "tags": ["Network"],
+        "operationId": "getVaultState",
+        "summary": "State of the Maker Vault",
+        "description": "The Maker Vault is a contract that makes markets with the MRSN deposited in it. This is its size, result and recent return, mirrored from the contract about once a minute.",
+        "responses": {
+          "200": {
+            "description": "The vault's state.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VaultState" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": ["Meta"],
+        "operationId": "getOpenApi",
+        "summary": "This description",
+        "description": "This OpenAPI 3.1 document.",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document.",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "MarketId": {
+        "name": "marketId",
+        "in": "path",
+        "required": true,
+        "description": "The market's numeric id, from /markets.",
+        "schema": { "type": "integer", "minimum": 1 },
+        "example": 2
+      },
+      "Address": {
+        "name": "address",
+        "in": "path",
+        "required": true,
+        "description": "An account address: 0x and 40 hex digits. Upper or lower case.",
+        "schema": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+        "example": "0xed3ea595a645e53a21a27e1a6c0a0a269f28e2d1"
+      },
+      "TradeLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Trades per page.",
+        "schema": { "type": "integer", "maximum": 500, "default": 50 }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "description": "Rows to skip, for paging.",
+        "schema": { "type": "integer", "minimum": 0, "default": 0 }
+      }
+    },
+    "responses": {
+      "InvalidParameter": {
+        "description": "A parameter cannot be read, for example a market id that is not a number.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "InvalidAddress": {
+        "description": "The address is not 0x and 40 hex digits.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "RateLimited": {
+        "description": "More than 600 requests in a minute from this IP. The RateLimit-Reset header says when to retry.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "InternalError": {
+        "description": "The request failed on the server.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "ChainUnavailable": {
+        "description": "The chain node did not answer. Retry shortly (Retry-After: 5).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string", "description": "What went wrong, in a sentence." },
+          "detail": { "type": "string", "description": "Which input was at fault, when known." }
+        }
+      },
+      "Market": {
+        "type": "object",
+        "required": ["id", "symbol", "base", "quote", "maxLeverage", "fundingRate"],
+        "properties": {
+          "id": { "type": "integer", "description": "The market's id on chain." },
+          "symbol": { "type": "string", "description": "Base and quote, for example BTC/USD." },
+          "base": { "type": "string", "description": "The asset that is traded. Sizes are in this asset." },
+          "quote": { "type": "string", "description": "The currency of prices. USD on every market." },
+          "maxLeverage": { "type": "integer", "description": "The highest leverage the chain's initial margin allows (10 at 10% initial margin)." },
+          "marginEnforced": { "type": "boolean", "description": "True when the chain enforces initial margin on new orders." },
+          "fundingRate": { "type": "null", "description": "Always null: the testnet has no funding payments." },
+          "tickSize": { "type": "integer", "description": "The smallest price step, in chain price units. Divide by `priceScale` for USD." },
+          "lotSize": { "type": "integer", "description": "The smallest size step, in units of the base asset." },
+          "priceScale": { "type": "integer", "description": "On chain a price is the USD price times this number (100 means prices move in steps of 0.01 USD at tick 1). Prices in this API are already divided by it." }
+        }
+      },
+      "MarketList": {
+        "type": "object",
+        "required": ["markets", "timestamp"],
+        "properties": {
+          "markets": { "type": "array", "items": { "$ref": "#/components/schemas/Market" } },
+          "timestamp": { "$ref": "#/components/schemas/TimestampMs" }
+        }
+      },
+      "TimestampMs": {
+        "type": "integer",
+        "description": "When the response was built, in Unix milliseconds."
+      },
+      "Ticker": {
+        "type": "object",
+        "required": ["marketId", "bestBid", "bestAsk", "markPrice", "oracleMarkUsd", "oracleAgeSec", "volume24h", "trades24h", "high24h", "low24h", "openInterest", "longAccounts", "shortAccounts", "change24h", "timestamp"],
+        "properties": {
+          "marketId": { "type": "integer", "description": "The market's id." },
+          "bestBid": { "type": "number", "description": "Highest resting buy price, in USD. 0 when there are no bids." },
+          "bestAsk": { "type": "number", "description": "Lowest resting sell price, in USD. 0 when there are no asks." },
+          "markPrice": { "type": "number", "description": "The price positions are valued at, in USD. This is the chain's own mark price." },
+          "halted": { "type": "boolean", "description": "Present, and true, only while the chain's circuit breaker has halted the market." },
+          "oracleMarkUsd": { "type": "number", "description": "Reference price shown beside the mark, in USD." },
+          "oracleAgeSec": { "type": "integer", "description": "Age of the reference price in seconds." },
+          "volume24h": { "type": "number", "description": "Traded notional of the last 24 hours, in USD." },
+          "trades24h": { "type": "integer", "description": "Number of fills in the last 24 hours." },
+          "high24h": { "type": ["number", "null"], "description": "Highest price traded in the last 24 hours, in USD. null when nothing traded." },
+          "low24h": { "type": ["number", "null"], "description": "Lowest price traded in the last 24 hours, in USD. null when nothing traded." },
+          "openInterest": { "type": ["number", "null"], "description": "Sum of the open long positions at the mark price, in USD. null until the first reading after a restart." },
+          "longAccounts": { "type": ["integer", "null"], "description": "Accounts with a long position. null until the first reading after a restart." },
+          "shortAccounts": { "type": ["integer", "null"], "description": "Accounts with a short position. null until the first reading after a restart." },
+          "change24h": { "type": "number", "description": "Price change over the last 24 hours, in percent (-6.97 means down 6.97%)." },
+          "timestamp": { "$ref": "#/components/schemas/TimestampMs" }
+        }
+      },
+      "TickerWithSymbol": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Ticker" },
+          {
+            "type": "object",
+            "required": ["symbol"],
+            "properties": {
+              "symbol": { "type": "string", "description": "The market's symbol, for example BTC/USD." }
+            }
+          }
+        ]
+      },
+      "TickerList": {
+        "type": "object",
+        "required": ["tickers", "timestamp"],
+        "properties": {
+          "tickers": { "type": "array", "items": { "$ref": "#/components/schemas/TickerWithSymbol" } },
+          "timestamp": { "$ref": "#/components/schemas/TimestampMs" }
+        }
+      },
+      "PriceLevel": {
+        "type": "array",
+        "description": "One price level: [price in USD, total size resting at that price in units of the base asset].",
+        "prefixItems": [
+          { "type": "number", "description": "Price, in USD." },
+          { "type": "number", "description": "Size at this price, in units of the base asset." }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "OrderBookResponse": {
+        "type": "object",
+        "required": ["orderbook", "timestamp"],
+        "properties": {
+          "orderbook": {
+            "type": "object",
+            "required": ["bids", "asks"],
+            "properties": {
+              "bids": {
+                "type": "array",
+                "description": "Buy levels, lowest price first: the best bid is the last entry.",
+                "items": { "$ref": "#/components/schemas/PriceLevel" }
+              },
+              "asks": {
+                "type": "array",
+                "description": "Sell levels, lowest price first: the best ask is the first entry.",
+                "items": { "$ref": "#/components/schemas/PriceLevel" }
+              }
+            }
+          },
+          "timestamp": { "type": "integer", "description": "When the book was read from the chain, in Unix milliseconds." }
+        }
+      },
+      "Candle": {
+        "type": "object",
+        "required": ["time", "open", "high", "low", "close", "volume", "trades"],
+        "properties": {
+          "time": { "type": "integer", "description": "Start of the candle, in Unix seconds." },
+          "open": { "type": "number", "description": "First price, in USD." },
+          "high": { "type": "number", "description": "Highest price, in USD." },
+          "low": { "type": "number", "description": "Lowest price, in USD." },
+          "close": { "type": "number", "description": "Last price, in USD." },
+          "volume": { "type": "number", "description": "Size traded, in units of the base asset." },
+          "trades": { "type": "integer", "description": "Number of fills in the candle. 0 marks a candle drawn from a reference price while nothing traded." }
+        }
+      },
+      "CandleList": {
+        "type": "object",
+        "required": ["marketId", "resolution", "candles", "count"],
+        "properties": {
+          "marketId": { "type": "integer", "description": "The market's id (also when a symbol was asked for)." },
+          "resolution": { "type": "string", "description": "Length of one candle, as asked." },
+          "candles": { "type": "array", "description": "Oldest first.", "items": { "$ref": "#/components/schemas/Candle" } },
+          "count": { "type": "integer", "description": "Number of candles returned." }
+        }
+      },
+      "Trade": {
+        "type": "object",
+        "required": ["id", "block", "time", "marketId", "taker", "maker", "side", "price", "size"],
+        "properties": {
+          "id": { "type": "string", "description": "The trade's id in this API, a whole number sent as a string." },
+          "block": { "type": "string", "description": "The block the fill is in, a whole number sent as a string." },
+          "time": { "type": "string", "format": "date-time", "description": "The block's time." },
+          "marketId": { "type": "integer", "description": "The market's id." },
+          "taker": { "type": "string", "description": "Address whose order crossed the book." },
+          "maker": { "type": "string", "description": "Address whose resting order was filled." },
+          "side": { "type": "string", "enum": ["buy", "sell"], "description": "The taker's side. The maker traded the opposite side." },
+          "price": { "type": "number", "description": "Fill price, in USD." },
+          "size": { "type": "number", "description": "Fill size, in units of the base asset." }
+        }
+      },
+      "MarketTrades": {
+        "type": "object",
+        "required": ["trades", "total", "limit", "offset"],
+        "properties": {
+          "trades": { "type": "array", "description": "Newest first.", "items": { "$ref": "#/components/schemas/Trade" } },
+          "total": { "type": "integer", "description": "Number of trades the market has in all." },
+          "limit": { "type": "integer", "description": "The page size that was applied." },
+          "offset": { "type": "integer", "description": "The rows that were skipped." }
+        }
+      },
+      "AddressTrades": {
+        "type": "object",
+        "required": ["trades", "limit", "offset"],
+        "properties": {
+          "trades": { "type": "array", "description": "Newest first.", "items": { "$ref": "#/components/schemas/Trade" } },
+          "limit": { "type": "integer", "description": "The page size that was applied." },
+          "offset": { "type": "integer", "description": "The rows that were skipped." }
+        }
+      },
+      "LeaderboardRow": {
+        "type": "object",
+        "required": ["rank", "address", "pnl", "pnlPct", "volume", "trades", "winRate"],
+        "properties": {
+          "rank": { "type": "integer", "description": "Position in this ranking, from 1." },
+          "address": { "type": "string", "description": "The trader's address." },
+          "pnl": { "type": "number", "description": "Exchange result over the period, in MRSN: equity on the order book plus withdrawals minus deposits, measured from `pnlSince`." },
+          "pnlPct": { "type": "number", "description": "That result as a percentage of the trader's deposits." },
+          "volume": { "type": "number", "description": "Traded notional over the period, in USD." },
+          "trades": { "type": "integer", "description": "Number of fills over the period." },
+          "winRate": { "type": "string", "description": "Always \"-\". No win rate is computed. Kept for older clients." }
+        }
+      },
+      "Leaderboard": {
+        "type": "object",
+        "required": ["period", "sortBy", "pnlSince", "pnlHistoryShort", "traders", "total", "limit", "offset"],
+        "properties": {
+          "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "alltime"] },
+          "sortBy": { "type": "string", "enum": ["pnl", "volume", "trade_count", "pnl_pct"] },
+          "pnlSince": { "type": ["string", "null"], "format": "date-time", "description": "The time the period's result is measured from. null for all time." },
+          "pnlHistoryShort": { "type": "boolean", "description": "True while the recorded history is shorter than the period, so the result covers less time than the period's name says." },
+          "traders": { "type": "array", "items": { "$ref": "#/components/schemas/LeaderboardRow" } },
+          "total": { "type": "integer", "description": "Number of traders ranked for this period." },
+          "limit": { "type": "integer", "description": "The page size that was applied." },
+          "offset": { "type": "integer", "description": "The rows that were skipped." }
+        }
+      },
+      "Stats": {
+        "type": "object",
+        "required": ["volume24h", "volume7d", "totalTrades", "uniqueTraders", "markets", "blockHeight", "vaultTvl", "totalStaked", "insuranceFund", "feeTiers", "feesCharged", "openInterest", "statsAgeMs", "timestamp"],
+        "properties": {
+          "volume24h": { "type": "number", "description": "Traded notional of the last 24 hours across all markets, in USD." },
+          "volume7d": { "type": "number", "description": "Traded notional of the last 7 days, in USD." },
+          "totalTrades": { "type": "integer", "description": "Number of fills since the start." },
+          "uniqueTraders": { "type": "integer", "description": "Number of distinct addresses that took liquidity at least once." },
+          "markets": { "type": "integer", "description": "Number of listed markets." },
+          "blockHeight": { "type": "integer", "description": "The chain's latest block. 0 when the node did not answer." },
+          "vaultTvl": { "type": ["number", "null"], "description": "Value held by the Maker Vault, in MRSN. null while it cannot be read." },
+          "totalStaked": { "type": ["number", "null"], "description": "MRSN staked with validators, their own stake plus delegations. null while it cannot be read." },
+          "insuranceFund": { "type": ["number", "null"], "description": "The order book's insurance fund, in MRSN. null while it cannot be read." },
+          "feeTiers": { "type": "array", "description": "Trading fee tiers. Empty: the testnet charges no trading fee.", "items": { "type": "object" } },
+          "feesCharged": { "type": "boolean", "description": "False: the testnet charges no trading fee." },
+          "openInterest": { "type": "number", "description": "Open long positions across all markets at their mark prices, in USD." },
+          "statsAgeMs": { "type": "integer", "description": "Age of the volume and count figures, in milliseconds." },
+          "timestamp": { "$ref": "#/components/schemas/TimestampMs" }
+        }
+      },
+      "Protocol": {
+        "type": "object",
+        "description": "The node's answer to mersennet_orders_getProtocol. The fields below are the ones integrators read; the node may add others.",
+        "additionalProperties": true,
+        "properties": {
+          "height": { "type": "integer", "description": "The block this state was read at." },
+          "initialMarginBps": { "type": "integer", "description": "Margin needed to open a position, in basis points of its notional (1000 is 10%)." },
+          "maintenanceMarginBps": { "type": "integer", "description": "Margin below which a position can be liquidated, in basis points of its notional." },
+          "settlementInitialMarginBps": { "type": "integer", "description": "Initial margin in force since the settlement switch, in basis points." },
+          "settlementMaintenanceMarginBps": { "type": "integer", "description": "Maintenance margin in force since the settlement switch, in basis points." },
+          "settlementActive": { "type": "boolean", "description": "True once margin and settlement are enforced on chain." },
+          "agentDelegationActive": { "type": "boolean", "description": "True once an account can let an agent key place orders for it." },
+          "frameCallerActive": { "type": "boolean", "description": "True once contracts act as themselves on the order book." },
+          "revertReasonsActive": { "type": "boolean", "description": "True once a refused order comes back with a reason." },
+          "weiPerCollateralUnit": { "type": "string", "description": "Wei of MRSN in one collateral unit, as a hex string (0x0de0b6b3a7640000 is 1 MRSN)." },
+          "insuranceFund": { "type": "string", "description": "The insurance fund in collateral units (MRSN), as a hex string." },
+          "badDebt": { "type": "string", "description": "Losses the insurance fund could not cover, in collateral units (MRSN), as a hex string." },
+          "markets": {
+            "type": "array",
+            "description": "Every market on chain, including ones this API does not list.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "integer", "description": "The market's id." },
+                "symbol": { "type": "string", "description": "The base asset's symbol, without the quote (BTC)." },
+                "priceScale": { "type": "integer", "description": "On chain a price is the USD price times this number." }
+              }
+            }
+          },
+          "switches": {
+            "type": "object",
+            "description": "Block heights at which rule changes took or take effect, by name.",
+            "additionalProperties": { "type": "integer" }
+          },
+          "fees": {
+            "type": "object",
+            "description": "The network (gas) fee and how it is split. This is not a trading fee.",
+            "properties": {
+              "active": { "type": "boolean", "description": "True once the base fee is in force." },
+              "baseFeeWei": { "type": "string", "description": "Current base fee per gas in wei, as a hex string." },
+              "minBaseFeeWei": { "type": "string", "description": "Lowest base fee per gas in wei, as a hex string." },
+              "burnBps": { "type": "integer", "description": "Share of the fee that is burned, in basis points." },
+              "proposerBps": { "type": "integer", "description": "Share paid to the block's proposer, in basis points." },
+              "treasuryBps": { "type": "integer", "description": "Share paid to the treasury, in basis points." },
+              "treasury": { "type": "string", "description": "The treasury's address." }
+            }
+          }
+        }
+      },
+      "AccountProduct": {
+        "type": "object",
+        "required": ["key", "label", "href", "mrsn", "usd", "detail", "error"],
+        "properties": {
+          "key": { "type": "string", "enum": ["exchange", "vault", "staking", "node", "referrals"], "description": "Which product this row is." },
+          "label": { "type": "string", "description": "The product's name in the terminal." },
+          "href": { "type": "string", "description": "The product's page in the terminal, as a path." },
+          "mrsn": { "type": ["number", "null"], "description": "The address's result in this product, in MRSN. null when it cannot be read." },
+          "usd": { "type": ["number", "null"], "description": "That result in USD at `mrsnUsd`. null when the result or the price is missing." },
+          "detail": {
+            "description": "How the result is made up. The fields depend on `key`. null when the product cannot be read.",
+            "anyOf": [
+              { "$ref": "#/components/schemas/ExchangeDetail" },
+              { "$ref": "#/components/schemas/VaultDetail" },
+              { "$ref": "#/components/schemas/StakingDetail" },
+              { "$ref": "#/components/schemas/NodeDetail" },
+              { "$ref": "#/components/schemas/ReferralsDetail" },
+              { "type": "null" }
+            ]
+          },
+          "error": { "type": ["string", "null"], "description": "Set when the product cannot be read right now. null otherwise." }
+        }
+      },
+      "ExchangeDetail": {
+        "type": "object",
+        "description": "Detail of the `exchange` product. All figures in MRSN.",
+        "required": ["mrsn", "equity", "unrealized", "deposited", "withdrawn"],
+        "properties": {
+          "mrsn": { "type": "number", "description": "Result: equity plus withdrawals minus deposits." },
+          "equity": { "type": "number", "description": "Collateral on the order book plus open profit or loss at the mark price." },
+          "unrealized": { "type": "number", "description": "Profit or loss of the open positions at the mark price." },
+          "deposited": { "type": "number", "description": "Collateral deposited so far." },
+          "withdrawn": { "type": "number", "description": "Collateral withdrawn so far." }
+        }
+      },
+      "VaultDetail": {
+        "type": "object",
+        "description": "Detail of the `vault` product. All figures in MRSN.",
+        "required": ["mrsn", "value", "deposited", "withdrawn"],
+        "properties": {
+          "mrsn": { "type": "number", "description": "Result: current value plus withdrawals minus deposits." },
+          "value": { "type": "number", "description": "What the address's vault shares are worth now." },
+          "deposited": { "type": "number", "description": "MRSN deposited into the vault so far." },
+          "withdrawn": { "type": "number", "description": "MRSN withdrawn from the vault so far." }
+        }
+      },
+      "StakingDetail": {
+        "type": "object",
+        "description": "Detail of the `staking` product. Amounts in MRSN.",
+        "required": ["mrsn", "delegated", "unclaimed", "claims", "delegations"],
+        "properties": {
+          "mrsn": { "type": "number", "description": "Rewards waiting to be claimed." },
+          "delegated": { "type": "number", "description": "MRSN the address has delegated to validators." },
+          "unclaimed": { "type": "number", "description": "Rewards waiting to be claimed." },
+          "claims": { "type": "integer", "description": "Number of reward claims the address has made." },
+          "delegations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["validator", "amount", "unclaimed"],
+              "properties": {
+                "validator": { "type": "string", "description": "The validator's identity address." },
+                "amount": { "type": "number", "description": "MRSN delegated to it." },
+                "unclaimed": { "type": "number", "description": "Rewards waiting to be claimed from it, in MRSN." }
+              }
+            }
+          }
+        }
+      },
+      "NodeDetail": {
+        "type": "object",
+        "description": "Detail of the `node` product: what the address earned as a validator's operator.",
+        "required": ["mrsn", "sinceBlock", "nodePoints", "validators"],
+        "properties": {
+          "mrsn": { "type": "number", "description": "Operator rewards on record, in MRSN." },
+          "sinceBlock": { "type": ["integer", "null"], "description": "The block the record starts at. null when there is none." },
+          "nodePoints": { "type": "number", "description": "Points earned for running a node." },
+          "validators": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["identity", "status", "blocksProposed"],
+              "properties": {
+                "identity": { "type": "string", "description": "The validator's identity address." },
+                "status": { "type": "string", "description": "The validator's status on chain, for example active or jailed." },
+                "blocksProposed": { "type": "integer", "description": "Blocks the validator has proposed." }
+              }
+            }
+          }
+        }
+      },
+      "ReferralsDetail": {
+        "type": "object",
+        "description": "Detail of the `referrals` product.",
+        "required": ["mrsn", "referees", "referralPoints"],
+        "properties": {
+          "mrsn": { "type": "number", "description": "Always 0: referrals earn points, not MRSN." },
+          "referees": { "type": "integer", "description": "Addresses that joined with this address's code." },
+          "referralPoints": { "type": "number", "description": "Points earned from referrals." }
+        }
+      },
+      "AccountSummary": {
+        "type": "object",
+        "required": ["address", "mrsnUsd", "mrsnUsdSource", "products", "total", "complete", "updatedAt"],
+        "properties": {
+          "address": { "type": "string", "description": "The address, in lower case." },
+          "mrsnUsd": { "type": ["number", "null"], "description": "USD price of 1 MRSN used for the `usd` figures. null when it cannot be read." },
+          "mrsnUsdSource": { "type": "string", "description": "Where that price comes from: the MRSN/USD market on the testnet." },
+          "products": { "type": "array", "items": { "$ref": "#/components/schemas/AccountProduct" } },
+          "total": {
+            "type": "object",
+            "required": ["mrsn", "usd"],
+            "properties": {
+              "mrsn": { "type": "number", "description": "Sum of the products that could be read, in MRSN." },
+              "usd": { "type": ["number", "null"], "description": "That sum in USD. null when the price is missing." }
+            }
+          },
+          "complete": { "type": "boolean", "description": "False when at least one product could not be read, so the total is short." },
+          "updatedAt": { "type": "string", "format": "date-time", "description": "When the summary was built." }
+        }
+      },
+      "AccountHistory": {
+        "type": "object",
+        "required": ["address", "points", "latest", "updateMinutes"],
+        "properties": {
+          "address": { "type": "string", "description": "The address, in lower case." },
+          "points": {
+            "type": "array",
+            "description": "Oldest first.",
+            "items": {
+              "type": "object",
+              "required": ["time", "result"],
+              "properties": {
+                "time": { "type": "string", "format": "date-time", "description": "When the snapshot was taken." },
+                "result": { "type": "number", "description": "Exchange result at that time, in MRSN." }
+              }
+            }
+          },
+          "latest": {
+            "type": ["object", "null"],
+            "description": "The newest snapshot with its parts, in MRSN. null when there is none.",
+            "required": ["time", "result", "equity", "deposited", "withdrawn"],
+            "properties": {
+              "time": { "type": "string", "format": "date-time", "description": "When the snapshot was taken." },
+              "result": { "type": "number", "description": "Equity plus withdrawals minus deposits." },
+              "equity": { "type": "number", "description": "Collateral on the order book plus open profit or loss." },
+              "deposited": { "type": "number", "description": "Collateral deposited so far." },
+              "withdrawn": { "type": "number", "description": "Collateral withdrawn so far." }
+            }
+          },
+          "updateMinutes": { "type": "integer", "description": "Minutes between two snapshots." },
+          "since": { "type": "string", "format": "date-time", "description": "The start of the range that was asked for. Absent without `range` or `since`, and for range=all." }
+        }
+      },
+      "Points": {
+        "type": "object",
+        "required": ["address", "season", "totalPoints", "tradingPoints", "lpPoints", "referralPoints", "nodePoints", "bonusPoints", "tier", "rank", "history"],
+        "properties": {
+          "address": { "type": "string", "description": "The address, in lower case." },
+          "season": { "type": "integer", "description": "The season the figures are for." },
+          "totalPoints": { "type": "number", "description": "All points of the season." },
+          "tradingPoints": { "type": "number", "description": "Points from traded volume." },
+          "lpPoints": { "type": "number", "description": "Points from MRSN held in the Maker Vault." },
+          "referralPoints": { "type": "number", "description": "Points from referrals." },
+          "nodePoints": { "type": "number", "description": "Points from running a node." },
+          "bonusPoints": { "type": "number", "description": "Bonus points, for example for bug reports and weekly prizes." },
+          "tier": { "type": "string", "enum": ["Bronze", "Silver", "Gold", "Platinum", "Diamond"], "description": "Tier from the total." },
+          "rank": { "type": "integer", "description": "Position among all addresses of the season, from 1." },
+          "history": {
+            "type": "array",
+            "description": "The 50 newest point entries, newest first.",
+            "items": {
+              "type": "object",
+              "required": ["point_type", "amount", "reason", "created_at"],
+              "properties": {
+                "point_type": { "type": "string", "description": "The source of the points, for example trading." },
+                "amount": { "type": "string", "description": "Points of this entry, a decimal number sent as a string." },
+                "reason": { "type": ["string", "null"], "description": "Why the points were given." },
+                "created_at": { "type": "string", "format": "date-time", "description": "When the entry was written." }
+              }
+            }
+          }
+        }
+      },
+      "VaultState": {
+        "type": "object",
+        "required": ["totalShares", "totalTvl", "totalPnl", "apy7d", "apy30d", "return7d", "return30d", "depositors", "updatedAt"],
+        "properties": {
+          "totalShares": { "type": "number", "description": "Vault shares in existence." },
+          "totalTvl": { "type": "number", "description": "Net asset value of the vault, in MRSN." },
+          "totalPnl": { "type": "number", "description": "Net asset value minus net deposits, in MRSN." },
+          "apy7d": { "type": ["number", "null"], "description": "The 7-day return scaled to a year, in percent, not compounded. null until the vault has 90 days of history." },
+          "apy30d": { "type": ["number", "null"], "description": "The 30-day return scaled to a year, in percent, not compounded. null until the vault has 90 days of history." },
+          "return7d": { "type": "number", "description": "Change of the share price over the last 7 days, in percent." },
+          "return30d": { "type": "number", "description": "Change of the share price over the last 30 days, in percent." },
+          "depositors": { "type": "integer", "description": "Addresses holding vault shares." },
+          "updatedAt": { "type": ["string", "null"], "format": "date-time", "description": "When the state was last mirrored from the contract. null before the first reading." }
+        }
+      }
+    }
+  }
+}

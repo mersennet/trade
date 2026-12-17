@@ -87,7 +87,7 @@ export default function SubAccountsPage() {
         <span className="text-foreground font-medium">How this works.</span> Orders are wallet-signed
         transactions to the on-chain order book, so the account you trade as is whichever wallet is
         connected. To trade as a different account, switch accounts in your wallet (e.g. MetaMask) and
-        reconnect. For security we never generate or store private keys in the browser — add other
+        reconnect. For security we never generate or store private keys in the browser. Add other
         accounts below only as labels to keep an eye on their balances and positions.
         {sessionKey ? ' A session key is set locally but on-chain delegation is not live yet, so it cannot sign orders.' : ''}
       </div>

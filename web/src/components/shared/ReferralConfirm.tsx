@@ -39,7 +39,7 @@ export default function ReferralConfirm() {
       const { message } = await api.getReferralMessage(code, address);
       const signature = await (signer as JsonRpcSigner).signMessage(message);
       const r = await api.attributeReferral(address, code, signature);
-      toast(r.alreadyAttributed ? 'This wallet already has a referrer.' : `Referral confirmed — code ${r.code}. Your referrer earns 10% of your trading points; you lose nothing.`, 'success');
+      toast(r.alreadyAttributed ? 'This wallet already has a referrer.' : `Referral confirmed: code ${r.code}. Your referrer earns 10% of your trading points; you lose nothing.`, 'success');
       setState('done');
     } catch (e) {
       const msg = (e as Error).message || '';
@@ -55,7 +55,7 @@ export default function ReferralConfirm() {
   return (
     <div className="border border-primary/30 bg-primary/[0.04] rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]" data-testid="referral-confirm">
       <span className="text-foreground">You arrived with referral code <code className="font-mono text-primary">{code}</code>.</span>
-      <span className="text-dim">Confirm it with one signature — the referrer earns 10% of your trading points as a bonus; nothing is deducted from you.</span>
+      <span className="text-dim">Confirm it with one signature. The referrer earns 10% of your trading points as a bonus; nothing is deducted from you.</span>
       <span className="flex-1" />
       <button onClick={confirm} disabled={state === 'signing'} className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider bg-primary text-[#02120a] rounded-md disabled:opacity-60">
         {state === 'signing' ? 'Waiting for wallet…' : 'Confirm referral'}

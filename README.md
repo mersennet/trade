@@ -13,7 +13,8 @@ Live at **[trade.mersennet.com](https://trade.mersennet.com)**.
 web/      Next.js 16 trading terminal (charts, order entry, portfolio, leaderboard)
 api/      REST + WebSocket API (Express + Postgres) — proxies chain reads, manages
           conditional/TWAP orders, candles, leaderboard, points
-indexer/  Tails chain events (eth_subscribe + mersennet_subscribe) into Postgres
+indexer/  Chain events into Postgres: trades from the WebSocket push (default) or,
+          with TRADE_SOURCE=blocks, from the blocks themselves (follows branch switches)
 bots/     Market-maker, taker, liquidator and vault-manager bots
 smoke/    Pre-release browser smoke (Playwright) run against a preview build
 ```
@@ -90,7 +91,7 @@ cd api && npm install && npm start
 # Web
 cd web && npm install && npm run dev
 
-# Indexer
+# Indexer (tests: ./test-reorg.sh, a throwaway Postgres in Docker)
 cd indexer && npm install && node index.js
 ```
 

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { useStore } from '@/stores/useStore';
 import { api } from '@/lib/api';
 import { subscribe as subscribeWs } from '@/lib/wsHub';
@@ -10,6 +10,15 @@ const DepthChart = lazy(() => import('./DepthChart'));
 const DepthHeatmap = lazy(() => import('./DepthHeatmap'));
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'] as const;
+type ToolbarMenu = 'mode' | 'tf' | 'indicators' | 'draw';
+const CHART_MODES = [
+  { key: 'price', label: 'Price' },
+  { key: 'depth', label: 'Depth' },
+  { key: 'heatmap', label: 'Heatmap' },
+] as const;
+const MENU_TICK = (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="20 6 9 17 4 12" /></svg>
+);
 type ChartType = 'candles' | 'line' | 'area';
 type ChartMode = 'price' | 'depth' | 'heatmap';
 type DrawingTool = 'none' | 'hline' | 'trendline' | 'fib';
@@ -144,6 +153,35 @@ const TF_MS: Record<string, number> = {
   '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800,
 };
 
+// ---------- Time-axis labels ----------
+//
+// One label format per timeframe (UTC, like the crosshair). The library's
+// default mixes bare day numbers ("9") with hours ("12:00") on the same axis.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+type AxisFormat = 'time' | 'datetime' | 'date';
+function axisFormat(tf: string): AxisFormat {
+  if (tf === '1d' || tf === '1w') return 'date';       // 10 Dec
+  if (tf === '1h' || tf === '4h') return 'datetime';   // 10 Dec 15:00
+  return 'time';                                        // 15:00
+}
+/** Widest label of the format, in characters: the library spaces the ticks by it. */
+const AXIS_LABEL_CHARS: Record<AxisFormat, number> = { time: 5, datetime: 12, date: 6 };
+/** Width of one axis character (11 px monospace) and half a label of the timeframe's format, in pixels. */
+const AXIS_CHAR_PX = 6.7;
+const axisHalfLabelPx = (tf: string) => Math.ceil((AXIS_LABEL_CHARS[axisFormat(tf)] * AXIS_CHAR_PX) / 2) + 4;
+function formatAxisTime(time: unknown, tf: string): string {
+  const d = typeof time === 'number'
+    ? new Date(time * 1000)
+    : typeof time === 'string'
+      ? new Date(time)
+      : new Date(Date.UTC((time as { year: number }).year, (time as { month: number }).month - 1, (time as { day: number }).day));
+  const fmt = axisFormat(tf);
+  const date = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  const clock = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return fmt === 'date' ? date : fmt === 'time' ? clock : `${date} ${clock}`;
+}
+
 // ---------- Price-axis precision ----------
 //
 // lightweight-charts defaults to precision=2 / minMove=0.01, which is fine for
@@ -201,15 +239,41 @@ export default function Chart() {
   const [drawingTool, setDrawingTool] = useState<DrawingTool>('none');
   const [priceLines, setPriceLines] = useState<PriceLine[]>([]);
   const [fibLevels, setFibLevels] = useState<FibLevel[]>([]);
-  const [showDrawingPanel, setShowDrawingPanel] = useState(false);
-  const [showIndicatorPanel, setShowIndicatorPanel] = useState(false);
-  const drawingPanelRef = useDismissable<HTMLDivElement>(showDrawingPanel, () => setShowDrawingPanel(false));
-  const indicatorPanelRef = useDismissable<HTMLDivElement>(showIndicatorPanel, () => setShowIndicatorPanel(false));
+  // The toolbar's one open menu (chart view, time frame, indicators, drawing
+  // tools) and where it hangs under the bar. The menus are drawn outside the
+  // row, which scrolls sideways in a narrow chart and would clip them.
+  const [toolbarMenu, setToolbarMenu] = useState<{ key: ToolbarMenu; style: { left?: number; right?: number }; scrolledTo: number } | null>(null);
+  const closeToolbarMenu = useCallback(() => setToolbarMenu(null), []);
+  const toolbarRef = useDismissable<HTMLDivElement>(!!toolbarMenu, closeToolbarMenu);
+  const toggleToolbarMenu = (key: ToolbarMenu, trigger: HTMLElement, side: 'left' | 'right', width: number) => {
+    const bar = toolbarRef.current;
+    if (!bar || toolbarMenu?.key === key) { setToolbarMenu(null); return; }
+    const b = bar.getBoundingClientRect();
+    const t = trigger.getBoundingClientRect();
+    // Under its trigger, pulled in so the menu stays inside the chart.
+    const room = Math.max(0, b.width - width);
+    setToolbarMenu({
+      key,
+      scrolledTo: (bar.firstElementChild as HTMLElement | null)?.scrollLeft ?? 0,
+      style: side === 'left'
+        ? { left: Math.max(0, Math.min(t.left - b.left, room)) }
+        : { right: Math.max(0, Math.min(b.right - t.right, room)) },
+    });
+  };
   const [loading, setLoading] = useState(true);
   // True when the chart is showing generated (random-walk) candles because the
   // candles API returned no real trade history for this market/timeframe.
   const [isSynthetic, setIsSynthetic] = useState(false);
   const candlesCache = useRef<any[]>([]);
+  // The market and timeframe on screen now. The chart is built once and its
+  // callbacks outlive the render that created them (a market restored right
+  // after load, a timeframe click), so they read these instead of a closure.
+  const marketIdRef = useRef(market.id);
+  const tfRef = useRef(tf);
+  useLayoutEffect(() => {
+    marketIdRef.current = market.id;
+    tfRef.current = tf;
+  });
   const drawClickCount = useRef(0);
   const drawTempPoint = useRef<{ time: number; price: number } | null>(null);
 
@@ -275,11 +339,39 @@ export default function Chart() {
       timeScale: {
         borderColor: isDark ? 'rgba(141,255,176,0.07)' : 'rgba(0,0,0,0.08)',
         timeVisible: true,
+        secondsVisible: false,
+        allowBoldLabels: false,
+        tickMarkFormatter: (time: unknown) => {
+          const label = formatAxisTime(time, tfRef.current);
+          // The library draws a label centred on its tick even when half of it
+          // falls outside the axis (it read "15:0" at the right edge). A label
+          // that does not fit whole is left out; its tick and grid line stay.
+          try {
+            const ts = chartRef.current?.timeScale();
+            const x = ts?.timeToCoordinate(time as never);
+            if (ts && x != null) {
+              const half = (label.length * AXIS_CHAR_PX) / 2 + 2;
+              if (x < half || x > ts.width() - half) return '';
+            }
+          } catch { /* chart mid-rebuild: show the label */ }
+          return label;
+        },
+        tickMarkMaxCharacterLength: AXIS_LABEL_CHARS[axisFormat(tfRef.current)],
+        // Room right of the last candle for the label under it.
+        rightOffsetPixels: axisHalfLabelPx(tfRef.current),
       },
       handleScroll: { vertTouchDrag: false },
     } as any);
 
     chartRef.current = chart;
+    // The library caches formatted labels, and whether a label fits depends on
+    // where its tick sits now: format again when the visible range moves
+    // (scroll, zoom, resize, new data). Re-applying the options is how the
+    // library drops that cache; it changes nothing else.
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (chartRef.current !== chart) return;
+      try { chart.timeScale().applyOptions({}); } catch { /* chart disposed */ }
+    });
 
     // Seed the price-axis precision from whatever price hint is currently in
     // the store. Refined later by the precisionUpdate effect once a fresh
@@ -533,6 +625,17 @@ export default function Chart() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [market.id, tf, (tickers[market.id] as { oracleMarkUsd?: number } | undefined)?.oracleMarkUsd]);
 
+  // Tick spacing and right padding follow the timeframe's label format. Only on
+  // a timeframe change: this also scrolls the chart back to the latest candle.
+  useEffect(() => {
+    try {
+      chartRef.current?.timeScale().applyOptions({
+        tickMarkMaxCharacterLength: AXIS_LABEL_CHARS[axisFormat(tf)],
+        rightOffsetPixels: axisHalfLabelPx(tf),
+      });
+    } catch { /* chart mid-rebuild: buildChart applies both */ }
+  }, [tf]);
+
   // Position + bracket overlay lines (entry / liquidation / TP / SL) drawn on
   // the main series — Hyperliquid-style visual position management.
   const positions = useStore((s) => s.positions);
@@ -657,10 +760,16 @@ export default function Chart() {
   async function loadCandles() {
     const refs = seriesRefs.current;
     if (!refs.main) return;
+    // Always the market and timeframe on screen, and an answer for one the
+    // user has since left is dropped (it used to paint over the new market).
+    const marketId = marketIdRef.current;
+    const tf = tfRef.current;
+    const stale = () => marketIdRef.current !== marketId || tfRef.current !== tf || seriesRefs.current.main !== refs.main;
     try {
       const now = Date.now();
       const from = now - 14 * 24 * 3600 * 1000;
-      const { candles } = await api.getCandles(market.id, tf, from, now);
+      const { candles } = await api.getCandles(marketId, tf, from, now);
+      if (stale()) return;
       if (candles.length > 0) {
         candlesCache.current = candles;
         applyData(candles);
@@ -675,12 +784,13 @@ export default function Chart() {
     // so we never show a stale store value (e.g. $1 when MRSN is actually $0.02).
     let seedPrice = 0;
     try {
-      const ticker = await api.getTicker(market.id);
+      const ticker = await api.getTicker(marketId);
       const t = ticker as { markPrice?: number; oracleMarkUsd?: number } | undefined;
       seedPrice = t?.oracleMarkUsd || t?.markPrice || 0;
     } catch {
       // ignore — generateSyntheticCandles will use store/default
     }
+    if (stale()) return;
     const s = generateSyntheticCandles(seedPrice);
     candlesCache.current = s;
     applyData(s);
@@ -750,6 +860,8 @@ export default function Chart() {
   function generateSyntheticCandles(seedOverride = 0) {
     const now = Math.floor(Date.now() / 1000);
     const candles = [];
+    // Read the store now: this can run from a chart built on an earlier render.
+    const { market, tickers } = useStore.getState();
     const ticker = tickers[market.id];
     // Priority: explicit seed (from fresh API call) → store ticker oracle → store ticker mark → default.
     type ExtendedTicker = { markPrice?: number; oracleMarkUsd?: number };
@@ -836,118 +948,185 @@ export default function Chart() {
         isFullscreen ? 'fixed inset-0 z-[9999] !rounded-none !border-none' : 'h-full'
       )}
     >
-      {/* Toolbar */}
-      {/* flex-wrap: at narrow desktop widths the right-hand tool group wraps
-          to a second row instead of overflowing behind the order book panel
-          (the old overflow-x scroll had no scrollbar, so wrapped-out tools
-          like Indicators were unreachable). */}
-      <div className="flex items-center justify-between gap-1 px-2 md:px-3 py-1.5 md:py-2 border-b border-border flex-wrap">
-        <div className="flex items-center gap-1 flex-wrap min-w-0">
-          <button onClick={() => setChartMode('price')} className={cn('px-2 py-1 text-[11px] font-medium rounded transition-all', chartMode === 'price' ? 'bg-surface-2 text-foreground' : 'text-dim hover:text-muted')}>Price</button>
-          <button onClick={() => setChartMode('depth')} className={cn('px-2 py-1 text-[11px] font-medium rounded transition-all', chartMode === 'depth' ? 'bg-surface-2 text-foreground' : 'text-dim hover:text-muted')}>Depth</button>
-          <button onClick={() => setChartMode('heatmap')} className={cn('px-2 py-1 text-[11px] font-medium rounded transition-all', chartMode === 'heatmap' ? 'bg-surface-2 text-foreground' : 'text-dim hover:text-muted')}>Heatmap</button>
-
-          {chartMode === 'price' && (
-            <>
-              <div className="w-px h-4 bg-border mx-1" />
-              {TIMEFRAMES.map((t) => (
-                <button key={t} onClick={() => setTf(t)}
-                  className={cn('px-1.5 md:px-2 py-0.5 text-[11px] rounded transition-all duration-200', tf === t ? 'bg-primary/15 text-primary font-medium' : 'text-dim hover:text-muted hover:bg-surface-2')}>
-                  {t}
-                </button>
+      {/* Toolbar: one line at every desktop width. The bar is a size container:
+          in a chart narrower than 740 px (a window under about 1,380 px) the
+          seven time frames fold into one menu, under 540 px the three views
+          (Price / Depth / Heatmap) do too, and under 430 px "Indicators" is an
+          icon. That fits a 1,024 px window. Narrower still the row scrolls
+          sideways inside itself, by wheel, trackpad or the Tab key, so no tool
+          is cut off. A phone keeps every button and wraps, as before. */}
+      <div ref={toolbarRef} data-chart-toolbar className="relative z-20 @container border-b border-border shrink-0">
+        <div
+          onWheel={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY;
+          }}
+          // A menu hangs where its trigger was: once the row has moved away from there, it closes.
+          onScroll={(e) => { if (toolbarMenu && Math.abs(e.currentTarget.scrollLeft - toolbarMenu.scrolledTo) > 8) setToolbarMenu(null); }}
+          className="flex items-center justify-between gap-1 px-2 md:px-3 py-1.5 md:py-2 flex-wrap md:flex-nowrap md:overflow-x-auto scrollbar-none"
+        >
+          <div className="flex items-center gap-1 flex-wrap md:flex-nowrap min-w-0 md:min-w-max md:shrink-0">
+            {/* The three views: buttons, or one menu in a narrow chart. */}
+            <div className="hidden max-md:contents md:@min-[540px]:flex items-center gap-1">
+              {CHART_MODES.map((m) => (
+                <button key={m.key} onClick={() => setChartMode(m.key)} aria-pressed={chartMode === m.key}
+                  className={cn('px-2 py-1 text-[11px] font-medium rounded transition-all whitespace-nowrap', chartMode === m.key ? 'bg-surface-2 text-foreground' : 'text-dim hover:text-muted')}>{m.label}</button>
               ))}
-              <div className="w-px h-4 bg-border mx-1" />
-              {(['candles', 'line', 'area'] as ChartType[]).map((ct) => (
-                <button key={ct} onClick={() => setChartType(ct)} title={ct.charAt(0).toUpperCase() + ct.slice(1)}
-                  className={cn('px-1.5 py-0.5 text-[11px] rounded transition-all duration-200', chartType === ct ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}>
-                  {chartTypeIcons[ct]}
-                </button>
-              ))}
-            </>
-          )}
-        </div>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => toggleToolbarMenu('mode', e.currentTarget, 'left', 140)}
+              aria-haspopup="menu"
+              aria-expanded={toolbarMenu?.key === 'mode'}
+              aria-label={`Chart view: ${CHART_MODES.find((m) => m.key === chartMode)?.label}. Change`}
+              className="hidden md:@max-[539.98px]:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-surface-2 text-foreground whitespace-nowrap shrink-0"
+            >
+              {CHART_MODES.find((m) => m.key === chartMode)?.label}
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
 
-        {chartMode === 'price' && (
-          <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
-            {/* Indicators dropdown (keeps the toolbar compact; active count shown on the trigger) */}
-            <div className="relative" ref={indicatorPanelRef}>
-              <button onClick={() => { setShowIndicatorPanel(!showIndicatorPanel); setShowDrawingPanel(false); }}
-                className={cn('flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-all',
-                  showIndicatorPanel || INDICATORS.some(i => i.state) ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}>
-                Indicators
-                {INDICATORS.filter(i => i.state).length > 0 && (
-                  <span className="text-[9px] font-bold bg-primary/20 rounded px-1 leading-4">{INDICATORS.filter(i => i.state).length}</span>
-                )}
-                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg>
-              </button>
-              {showIndicatorPanel && (
-                <div className="absolute right-0 top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[170px]">
-                  {INDICATORS.map(({ key, label, state, setter }) => (
-                    <button key={key} onClick={() => setter(!state)}
-                      className={cn('flex items-center justify-between w-full text-left px-3 py-1.5 text-[11px] transition-colors',
-                        state ? 'text-primary' : 'text-foreground hover:bg-surface-2')}>
-                      {label}
-                      {state && (
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                      )}
+            {chartMode === 'price' && (
+              <>
+                <div className="w-px h-4 bg-border mx-1 shrink-0" />
+                {/* The time frames: buttons, or one menu in a narrow chart. */}
+                <div className="hidden max-md:contents md:@min-[740px]:flex items-center gap-1">
+                  {TIMEFRAMES.map((t) => (
+                    <button key={t} onClick={() => setTf(t)} aria-pressed={tf === t}
+                      className={cn('px-1.5 md:px-2 py-0.5 text-[11px] rounded transition-all duration-200', tf === t ? 'bg-primary/15 text-primary font-medium' : 'text-dim hover:text-muted hover:bg-surface-2')}>
+                      {t}
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={(e) => toggleToolbarMenu('tf', e.currentTarget, 'left', 120)}
+                  aria-haspopup="menu"
+                  aria-expanded={toolbarMenu?.key === 'tf'}
+                  aria-label={`Time frame: ${tf}. Change`}
+                  title="Time frame"
+                  className="hidden md:@max-[739.98px]:inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-primary/15 text-primary whitespace-nowrap shrink-0"
+                >
+                  <span className="font-mono">{tf}</span>
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden><polyline points="6 9 12 15 18 9" /></svg>
+                </button>
+                <div className="w-px h-4 bg-border mx-1 shrink-0" />
+                {(['candles', 'line', 'area'] as ChartType[]).map((ct) => (
+                  <button key={ct} onClick={() => setChartType(ct)} title={ct.charAt(0).toUpperCase() + ct.slice(1)}
+                    aria-label={`${ct.charAt(0).toUpperCase() + ct.slice(1)} chart`} aria-pressed={chartType === ct}
+                    className={cn('px-1.5 py-0.5 text-[11px] rounded transition-all duration-200 shrink-0', chartType === ct ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}>
+                    {chartTypeIcons[ct]}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
 
-            <div className="w-px h-4 bg-border mx-0.5" />
+          {chartMode === 'price' && (
+            <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+              {/* Indicators menu (keeps the toolbar compact; active count shown on the trigger) */}
+              <button onClick={(e) => toggleToolbarMenu('indicators', e.currentTarget, 'right', 170)}
+                aria-haspopup="menu" aria-expanded={toolbarMenu?.key === 'indicators'} aria-label="Indicators" title="Indicators"
+                className={cn('flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-all whitespace-nowrap',
+                  toolbarMenu?.key === 'indicators' || INDICATORS.some(i => i.state) ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}>
+                <span className="md:@max-[429.98px]:hidden">Indicators</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="hidden md:@max-[429.98px]:block my-[3px]">
+                  <path d="M3 17c3 0 3-10 6-10s3 10 6 10 3-10 6-10" />
+                </svg>
+                {INDICATORS.filter(i => i.state).length > 0 && (
+                  <span className="text-[9px] font-bold bg-primary/20 rounded px-1 leading-4">{INDICATORS.filter(i => i.state).length}</span>
+                )}
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden><polyline points="6 9 12 15 18 9" /></svg>
+              </button>
 
-            {/* Drawing tools */}
-            <div className="relative" ref={drawingPanelRef}>
-              <button onClick={() => { setShowDrawingPanel(!showDrawingPanel); setShowIndicatorPanel(false); }}
-                className={cn('p-1 rounded transition-all', showDrawingPanel || drawingTool !== 'none' ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}
+              <div className="w-px h-4 bg-border mx-0.5" />
+
+              {/* Drawing tools */}
+              <button onClick={(e) => toggleToolbarMenu('draw', e.currentTarget, 'right', 150)}
+                aria-haspopup="menu" aria-expanded={toolbarMenu?.key === 'draw'} aria-label="Drawing tools"
+                className={cn('p-1 rounded transition-all', toolbarMenu?.key === 'draw' || drawingTool !== 'none' ? 'bg-primary/15 text-primary' : 'text-dim hover:text-muted hover:bg-surface-2')}
                 title="Drawing Tools">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
                 </svg>
               </button>
-              {showDrawingPanel && (
-                <div className="absolute right-0 top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[140px]">
-                  <button onClick={() => { setDrawingTool('hline'); setShowDrawingPanel(false); }}
-                    className={cn('flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] transition-colors', drawingTool === 'hline' ? 'text-primary bg-primary/10' : 'text-foreground hover:bg-surface-2')}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="2" y1="12" x2="22" y2="12" /></svg>
-                    Horizontal Line
-                  </button>
-                  <button onClick={() => { setDrawingTool('fib'); drawClickCount.current = 0; drawTempPoint.current = null; setShowDrawingPanel(false); }}
-                    className={cn('flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] transition-colors', drawingTool === 'fib' ? 'text-primary bg-primary/10' : 'text-foreground hover:bg-surface-2')}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 4h20M2 9h20M2 14h20M2 19h20" /></svg>
-                    Fib Retracement
-                  </button>
-                  <div className="h-px bg-border my-1" />
-                  <button onClick={() => { removeLastDrawing(); setShowDrawingPanel(false); }}
-                    className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] text-yellow hover:bg-surface-2 transition-colors">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /></svg>
-                    Undo Last
-                  </button>
-                  <button onClick={() => { clearAllDrawings(); setShowDrawingPanel(false); }}
-                    className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] text-red hover:bg-surface-2 transition-colors">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
-                    Clear All
-                  </button>
-                </div>
-              )}
-            </div>
 
-            <button onClick={() => setIsFullscreen(p => !p)}
-              className="text-dim hover:text-muted transition-colors p-1 rounded hover:bg-surface-2"
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-              {isFullscreen ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
-                  <line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              ) : (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" />
-                  <line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              )}
+              <button onClick={() => setIsFullscreen(p => !p)}
+                className="text-dim hover:text-muted transition-colors p-1 rounded hover:bg-surface-2"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
+                {isFullscreen ? (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
+                    <line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* The open menu, under its trigger. */}
+        {toolbarMenu?.key === 'mode' && (
+          <div role="menu" style={toolbarMenu.style} className="absolute top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[140px]">
+            {CHART_MODES.map((m) => (
+              <button key={m.key} role="menuitemradio" aria-checked={chartMode === m.key} onClick={() => { setChartMode(m.key); setToolbarMenu(null); }}
+                className={cn('flex items-center justify-between w-full text-left px-3 py-1.5 text-[11px] transition-colors', chartMode === m.key ? 'text-primary' : 'text-foreground hover:bg-surface-2')}>
+                {m.label}
+                {chartMode === m.key && MENU_TICK}
+              </button>
+            ))}
+          </div>
+        )}
+        {toolbarMenu?.key === 'tf' && (
+          <div role="menu" style={toolbarMenu.style} className="absolute top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[120px]">
+            {TIMEFRAMES.map((t) => (
+              <button key={t} role="menuitemradio" aria-checked={tf === t} onClick={() => { setTf(t); setToolbarMenu(null); }}
+                className={cn('flex items-center justify-between w-full text-left px-3 py-1.5 text-[11px] font-mono transition-colors', tf === t ? 'text-primary' : 'text-foreground hover:bg-surface-2')}>
+                {t}
+                {tf === t && MENU_TICK}
+              </button>
+            ))}
+          </div>
+        )}
+        {toolbarMenu?.key === 'indicators' && (
+          <div role="menu" style={toolbarMenu.style} className="absolute top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[170px]">
+            {INDICATORS.map(({ key, label, state, setter }) => (
+              <button key={key} role="menuitemcheckbox" aria-checked={state} onClick={() => setter(!state)}
+                className={cn('flex items-center justify-between w-full text-left px-3 py-1.5 text-[11px] transition-colors',
+                  state ? 'text-primary' : 'text-foreground hover:bg-surface-2')}>
+                {label}
+                {state && MENU_TICK}
+              </button>
+            ))}
+          </div>
+        )}
+        {toolbarMenu?.key === 'draw' && (
+          <div role="menu" style={toolbarMenu.style} className="absolute top-full mt-1 bg-surface border border-border rounded-lg shadow-xl z-50 py-1 min-w-[150px]">
+            <button role="menuitem" onClick={() => { setDrawingTool('hline'); setToolbarMenu(null); }}
+              className={cn('flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] transition-colors', drawingTool === 'hline' ? 'text-primary bg-primary/10' : 'text-foreground hover:bg-surface-2')}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><line x1="2" y1="12" x2="22" y2="12" /></svg>
+              Horizontal Line
+            </button>
+            <button role="menuitem" onClick={() => { setDrawingTool('fib'); drawClickCount.current = 0; drawTempPoint.current = null; setToolbarMenu(null); }}
+              className={cn('flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] transition-colors', drawingTool === 'fib' ? 'text-primary bg-primary/10' : 'text-foreground hover:bg-surface-2')}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M2 4h20M2 9h20M2 14h20M2 19h20" /></svg>
+              Fib Retracement
+            </button>
+            <div className="h-px bg-border my-1" />
+            <button role="menuitem" onClick={() => { removeLastDrawing(); setToolbarMenu(null); }}
+              className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] text-yellow hover:bg-surface-2 transition-colors">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /></svg>
+              Undo Last
+            </button>
+            <button role="menuitem" onClick={() => { clearAllDrawings(); setToolbarMenu(null); }}
+              className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-[11px] text-red hover:bg-surface-2 transition-colors">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
+              Clear All
             </button>
           </div>
         )}
@@ -998,7 +1177,7 @@ export default function Chart() {
             {isSynthetic && !loading && (
               <div className="absolute bottom-2 left-2 z-10 pointer-events-none flex items-center gap-1.5 px-2 py-1 rounded-md bg-surface/80 border border-border backdrop-blur-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-yellow/70 shrink-0" />
-                <span className="text-[10px] text-dim font-medium">Indicative chart — no trade history yet</span>
+                <span className="text-[10px] text-dim font-medium">Indicative chart: no trade history yet</span>
               </div>
             )}
             {loading && (

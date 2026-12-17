@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react';
 import { useStore } from '@/stores/useStore';
 import { api, type Trade } from '@/lib/api';
 import { formatPrice, formatNumber, cn } from '@/lib/utils';
@@ -11,8 +11,24 @@ import EmptyState, { SkeletonRows } from '@/components/shared/EmptyState';
 interface BookLevel { price: number; size: number; total: number; pct: number; }
 type BookTab = 'book' | 'trades';
 
-export default function OrderBook() {
+/**
+ * `splitWide` (the desktop trade screen passes it): from 1700 px the recent
+ * trades stand in their own column beside the book instead of behind the
+ * Book / Trades tabs. Below that width, and wherever the prop is not set, the
+ * tabs stay.
+ */
+export default function OrderBook({ splitWide = false }: { splitWide?: boolean } = {}) {
   const { market } = useStore();
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    if (!splitWide || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1700px)');
+    const sync = () => setWide(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [splitWide]);
+  const split = splitWide && wide;
   const setTrade = useStore((s) => s.setTrade);
   const { subscribe, connected } = useWebSocket();
   // Raw (ungrouped) best bid/ask drive the mid-price and spread readout, so
@@ -195,6 +211,15 @@ export default function OrderBook() {
   }, [midPrice]);
 
   const spreadPct = midPrice > 0 ? (spread / midPrice) * 100 : 0;
+  // The spread in the market's own price decimals (its tick: 0.10 on MRSN, 10
+  // on BTC, 0.0001 on ARB) instead of six decimals on every market. A real
+  // spread is at least one tick, so one that rounds to zero means the tick is
+  // not loaded yet: keep the general price format for that moment.
+  const spreadText = useMemo(() => {
+    if (!(spread > 0)) return '-';
+    const out = spread.toLocaleString('en-US', { minimumFractionDigits: tickDecimals, maximumFractionDigits: tickDecimals });
+    return Number(out.replace(/,/g, '')) > 0 ? out : formatPrice(spread);
+  }, [spread, tickDecimals]);
 
   const buySellRatio = useMemo(() => {
     const totalBidSize = bids.reduce((sum, b) => sum + b.size, 0);
@@ -204,10 +229,91 @@ export default function OrderBook() {
     return { buyPct: Math.round((totalBidSize / total) * 100), sellPct: Math.round((totalAskSize / total) * 100) };
   }, [bids, asks]);
 
+  // Book and trades show one at a time behind the tabs, or side by side (split).
+  const showBook = split || activeTab === 'book';
+  const paneTitle = 'px-2.5 py-[7px] text-[12px] font-semibold text-muted whitespace-nowrap';
+  // Desktop trade screen: the tape is a 240 to 264 px column, so a trade is one
+  // line (price, size, 24 h clock time). A large trade keeps its tint and edge;
+  // the word moves to the row's tooltip. Elsewhere the rows are as they were.
+  const tidyTrades = splitWide;
+  const tradeCols = tidyTrades ? 'grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1fr)]' : 'grid-cols-3';
+  const tradesPane = (
+    <>
+      <div className={cn('grid px-3 py-1.5 text-[10px] text-dim border-b border-border shrink-0', tradeCols)}>
+        <span>Price</span>
+        <span className="text-right">Size ({market.base})</span>
+        <span className="text-right">Time</span>
+      </div>
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {(tradeFilter === 'all' ? recentTrades : recentTrades.filter((tr) => tr.side === tradeFilter)).length > 0
+          ? (tradeFilter === 'all' ? recentTrades : recentTrades.filter((tr) => tr.side === tradeFilter)).map((t, i) => {
+          const isBuy = t.side === 'buy';
+          const prev = recentTrades[i + 1];
+          const priceUp = prev ? t.price >= prev.price : true;
+          const color = isBuy || priceUp ? 'text-green' : 'text-red';
+          // Whale flash: large-notional fills stand out in the tape.
+          const isWhale = Number(t.price) * Number(t.size) >= 25_000;
+          return (
+            <div
+              key={t.id || i}
+              title={tidyTrades && isWhale ? 'Large trade: 25,000 USD or more' : undefined}
+              className={cn(
+                'grid px-3 py-[3px] text-[11px] font-mono hover:bg-surface-2/50 transition-colors group',
+                tradeCols,
+                tidyTrades && 'whitespace-nowrap',
+                isWhale && 'bg-yellow/[0.06] border-l-2 border-yellow/50',
+                isWhale && tidyTrades && 'pl-[10px]',
+              )}
+            >
+              <span className={cn('tabular-nums flex items-center gap-1', color)}>
+                {formatPrice(t.price)}
+                {isWhale && !tidyTrades && <span className="text-[8px] font-bold text-yellow uppercase tracking-wide">whale</span>}
+              </span>
+              <span className="text-right text-foreground/60 tabular-nums">{formatNumber(t.size, 5)}</span>
+              <span className="text-right text-dim tabular-nums flex items-center justify-end gap-1">
+                {new Date(t.time).toLocaleTimeString([], tidyTrades
+                  ? { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }
+                  : { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                {!tidyTrades && (
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-0 group-hover:opacity-40 transition-opacity shrink-0">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
+                  </svg>
+                )}
+              </span>
+            </div>
+          );
+        }) : (
+          <EmptyState
+            label="No recent trades"
+            hint="Fills will stream in here in real time"
+            compact
+          />
+        )}
+      </div>
+      <div className="px-3 py-1.5 border-t border-border shrink-0 flex items-center justify-end">
+        <button
+          onClick={() => setTradeFilter((f) => (f === 'all' ? 'buy' : f === 'buy' ? 'sell' : 'all'))}
+          className={cn(
+            'text-[10px] transition-colors flex items-center gap-1 px-1.5 py-0.5 rounded',
+            tradeFilter === 'all' ? 'text-dim hover:text-muted' : tradeFilter === 'buy' ? 'text-green bg-green/10' : 'text-red bg-red/10'
+          )}
+          title="Cycle trade filter: all → buys → sells"
+        >
+          {tradeFilter === 'all' ? 'All trades' : tradeFilter === 'buy' ? 'Buys only' : 'Sells only'}
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      </div>
+    </>
+  );
+
   return (
-    <div className="relative bg-surface border border-border rounded-xl md:border-0 md:rounded-none overflow-hidden h-full flex flex-col">
+    <div className={cn('relative bg-surface border border-border rounded-xl md:border-0 md:rounded-none overflow-hidden h-full flex', split ? 'flex-row' : 'flex-col')}>
+      {/* Split: the book keeps its 264 px and the trades take the rest. Tabs: this wrapper has no box of its own. */}
+      <div className={split ? 'relative w-[264px] shrink-0 min-h-0 flex flex-col' : 'contents'}>
       {/* VWAP hover preview chip — floats at the right edge of the hovered row */}
-      {hoverPreview && activeTab === 'book' && (
+      {hoverPreview && showBook && (
         <div
           className="absolute right-2 z-20 pointer-events-none px-2 py-1 rounded-md bg-background/95 border border-border shadow-xl text-[10px] font-mono whitespace-nowrap"
           style={{ top: hoverPreview.top }}
@@ -226,18 +332,19 @@ export default function OrderBook() {
       {/* Header: Book/Trades tabs + grouping */}
       <div className="flex items-center justify-between px-3 py-0 border-b border-border shrink-0">
         <div className="flex items-center gap-0">
+          {split && <h3 className={paneTitle}>Order book</h3>}
           {/* "Book" not "Order Book": the panel is a fixed 220px and the long
               label forced a wrap that overlapped the unit/grouping chips. */}
-          <button onClick={() => setActiveTab('book')} className={cn(
+          {!split && <button onClick={() => setActiveTab('book')} className={cn(
             'px-2.5 py-[7px] text-[10px] font-bold uppercase tracking-[0.16em] transition-colors whitespace-nowrap',
             activeTab === 'book' ? 'bg-[var(--primary-dim)] text-primary-bright' : 'text-dim hover:text-muted'
-          )}>Book</button>
-          <button onClick={() => setActiveTab('trades')} className={cn(
+          )}>Book</button>}
+          {!split && <button onClick={() => setActiveTab('trades')} className={cn(
             'px-2.5 py-[7px] text-[10px] font-bold uppercase tracking-[0.16em] transition-colors whitespace-nowrap',
             activeTab === 'trades' ? 'bg-[var(--primary-dim)] text-primary-bright' : 'text-dim hover:text-muted'
-          )}>Trades</button>
+          )}>Trades</button>}
         </div>
-        {activeTab === 'book' && (
+        {showBook && (
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSizeUnit((u) => (u === 'base' ? 'usd' : 'base'))}
@@ -275,7 +382,7 @@ export default function OrderBook() {
         )}
       </div>
 
-      {activeTab === 'book' ? (
+      {showBook ? (
         <>
           <div className="grid grid-cols-3 px-3 py-1.5 text-[10px] text-dim uppercase tracking-wider border-b border-border shrink-0">
             <span>Price</span>
@@ -291,7 +398,7 @@ export default function OrderBook() {
             <div className="flex-1 flex items-center justify-center">
               <EmptyState
                 label="Book is empty"
-                hint="No resting orders. Be the first maker — maker fills earn the rebate tier."
+                hint="No resting orders. Be the first maker: maker fills earn the rebate tier."
                 action={
                   <button
                     onClick={() => {
@@ -315,21 +422,23 @@ export default function OrderBook() {
             <div className="flex-1 overflow-hidden flex flex-col justify-center min-h-0">
               {asks.length === 0 && (
                 <div className="py-4 text-center text-[10px] text-dim">
-                  No asks resting — sells fill instantly
+                  No asks resting, sells fill instantly
                 </div>
               )}
+              {/* Picking a row fixes the limit price (priceFollow off): the
+                  order form stops following the book. */}
               <div className="overflow-y-auto flex flex-col-reverse min-h-0 max-h-[calc(50%-20px)]">
                 {asks.map((level, i) => (
                   <div
                     key={`a-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)} — set price ${formatPrice(level.price)} (buy side)`}
+                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (buy side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-red/8 font-mono transition-colors outline-none focus-visible:bg-red/12"
                     onMouseEnter={(e) => previewFor(asks, i, 'buy', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
-                    onClick={() => setTrade({ price: level.price.toString(), side: 'buy' })}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'buy' }); } }}
+                    onClick={() => setTrade({ price: level.price.toString(), side: 'buy', priceFollow: 'off' })}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'buy', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-red/[0.10]" style={{ width: `${level.pct}%` }} />
                     <span className="relative text-red font-semibold tabular-nums">{formatPrice(level.price)}</span>
@@ -344,16 +453,16 @@ export default function OrderBook() {
                   'text-[16px] font-extrabold font-mono tabular-nums tracking-tight transition-colors duration-300 crt-glow',
                   midDir === 'up' ? 'text-green' : midDir === 'down' ? 'text-red' : 'text-primary-bright'
                 )}>
-                  {midPrice ? formatPrice(midPrice) : '– – – –'}
+                  {midPrice ? formatPrice(midPrice) : '-'}
                 </span>
-                <span className="text-[10px] text-muted font-mono px-1.5 py-0.5 rounded bg-surface-3/80 border border-border-subtle">
-                  spread {formatPrice(spread)}{spreadPct > 0 ? ` · ${spreadPct < 0.01 ? '<0.01' : spreadPct.toFixed(2)}%` : ''}
+                <span className="text-[10px] text-muted px-1.5 py-0.5 rounded bg-surface-3/80 border border-border-subtle whitespace-nowrap">
+                  spread <span className="font-mono">{spreadText}{spreadPct > 0 ? ` · ${spreadPct < 0.01 ? '<0.01' : spreadPct.toFixed(2)}%` : ''}</span>
                 </span>
               </div>
 
               {bids.length === 0 && (
                 <div className="py-4 text-center text-[10px] text-dim">
-                  No bids resting — buys fill instantly
+                  No bids resting, buys fill instantly
                 </div>
               )}
               <div className="overflow-y-auto min-h-0 max-h-[calc(50%-20px)]">
@@ -362,12 +471,12 @@ export default function OrderBook() {
                     key={`b-${i}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)} — set price ${formatPrice(level.price)} (sell side)`}
+                    aria-label={`${formatPrice(level.price)} ${sizeUnit === 'usd' ? formatNumber(level.size * level.price, 0) : formatNumber(level.size, 0)} ${sizeUnit === 'usd' ? formatNumber(level.total * level.price, 0) : formatNumber(level.total, 0)}: set price ${formatPrice(level.price)} (sell side)`}
                     className="relative grid grid-cols-3 px-3 py-[4px] text-xs cursor-pointer hover:bg-green/8 font-mono transition-colors outline-none focus-visible:bg-green/12"
                     onMouseEnter={(e) => previewFor(bids, i, 'sell', e.currentTarget as HTMLElement)}
                     onMouseLeave={() => setHoverPreview(null)}
-                    onClick={() => setTrade({ price: level.price.toString(), side: 'sell' })}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'sell' }); } }}
+                    onClick={() => setTrade({ price: level.price.toString(), side: 'sell', priceFollow: 'off' })}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTrade({ price: level.price.toString(), side: 'sell', priceFollow: 'off' }); } }}
                   >
                     <div className="absolute inset-y-0 right-0 bg-green/[0.10]" style={{ width: `${level.pct}%` }} />
                     <span className="relative text-green font-semibold tabular-nums">{formatPrice(level.price)}</span>
@@ -394,64 +503,16 @@ export default function OrderBook() {
           )}
         </>
       ) : (
-        /* Trades Tab */
-        <>
-          <div className="grid grid-cols-3 px-3 py-1.5 text-[10px] text-dim border-b border-border shrink-0">
-            <span>Price</span>
-            <span className="text-right">Size ({market.base})</span>
-            <span className="text-right">Time</span>
+        tradesPane
+      )}
+      </div>
+      {split && (
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col border-l border-border" data-trades-column>
+          <div className="flex items-center px-3 border-b border-border shrink-0">
+            <h3 className={paneTitle}>Trades</h3>
           </div>
-          <div className="flex-1 overflow-y-auto min-h-0">
-            {(tradeFilter === 'all' ? recentTrades : recentTrades.filter((tr) => tr.side === tradeFilter)).length > 0
-              ? (tradeFilter === 'all' ? recentTrades : recentTrades.filter((tr) => tr.side === tradeFilter)).map((t, i) => {
-              const isBuy = t.side === 'buy';
-              const prev = recentTrades[i + 1];
-              const priceUp = prev ? t.price >= prev.price : true;
-              const color = isBuy || priceUp ? 'text-green' : 'text-red';
-              // Whale flash: large-notional fills stand out in the tape.
-              const isWhale = Number(t.price) * Number(t.size) >= 25_000;
-              return (
-                <div key={t.id || i} className={cn(
-                  'grid grid-cols-3 px-3 py-[3px] text-[11px] font-mono hover:bg-surface-2/50 transition-colors group',
-                  isWhale && 'bg-yellow/[0.06] border-l-2 border-yellow/50'
-                )}>
-                  <span className={cn('tabular-nums flex items-center gap-1', color)}>
-                    {formatPrice(t.price)}
-                    {isWhale && <span className="text-[8px] font-bold text-yellow uppercase tracking-wide">whale</span>}
-                  </span>
-                  <span className="text-right text-foreground/60 tabular-nums">{formatNumber(t.size, 5)}</span>
-                  <span className="text-right text-dim tabular-nums flex items-center justify-end gap-1">
-                    {new Date(t.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-0 group-hover:opacity-40 transition-opacity shrink-0">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-                    </svg>
-                  </span>
-                </div>
-              );
-            }) : (
-              <EmptyState
-                label="No recent trades"
-                hint="Fills will stream in here in real time"
-                compact
-              />
-            )}
-          </div>
-          <div className="px-3 py-1.5 border-t border-border shrink-0 flex items-center justify-end">
-            <button
-              onClick={() => setTradeFilter((f) => (f === 'all' ? 'buy' : f === 'buy' ? 'sell' : 'all'))}
-              className={cn(
-                'text-[10px] transition-colors flex items-center gap-1 px-1.5 py-0.5 rounded',
-                tradeFilter === 'all' ? 'text-dim hover:text-muted' : tradeFilter === 'buy' ? 'text-green bg-green/10' : 'text-red bg-red/10'
-              )}
-              title="Cycle trade filter: all → buys → sells"
-            >
-              {tradeFilter === 'all' ? 'All trades' : tradeFilter === 'buy' ? 'Buys only' : 'Sells only'}
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
-          </div>
-        </>
+          {tradesPane}
+        </div>
       )}
     </div>
   );

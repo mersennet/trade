@@ -49,7 +49,7 @@ router.get('/:address', async (req, res) => {
     const im = Number(protocol?.initialMarginBps || 0) / 10000;
 
     const open = [];
-    for (const m of chain.MARKETS) {
+    for (const m of chain.ALL_MARKETS) {
       const pos = await chain.getPosition(m.id, addr);
       // pos.size is human base units (e.g. 0.5 BTC). Skip dust positions.
       if (!pos.size || Math.abs(pos.size) < 1e-12) continue;
@@ -113,7 +113,7 @@ router.get('/:address', async (req, res) => {
       const marginRatio = totalMaintenance > 0 ? (equity > 0 ? Math.min(1, totalMaintenance / equity) : 1) : 0;
       const availableMargin = Math.max(0, equity - totalMarginUsed);
       // Health factor = equity / maintenance requirement. No positions ⇒ no
-      // liquidation risk, surface 0 (the UI renders this as '—').
+      // liquidation risk, surface 0 (the UI renders this as '-').
       const healthFactor = totalMaintenance > 0 ? equity / totalMaintenance : 0;
 
       return res.json({

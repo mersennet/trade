@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const pool = require('../db/pool');
 const chain = require('../services/chain');
+const results = require('../services/accountResults');
 const { sendError } = require('../middleware/httpError');
 
 const router = Router();
@@ -29,17 +30,17 @@ router.get('/', async (req, res) => {
     // doesn't make a sort option crash the page.
     const sortExpr = has.has(sortBy) ? sortBy : 'pnl';
 
+    // pnl and pnl_pct are written by the API's results job (services/accountResults.js):
+    // the wallet's exchange result (equity + withdrawals - deposits) over the period
+    // and that figure as a percentage of its deposits. volume and trade_count are the
+    // indexer's. The win/loss and best/worst columns came from the old cash-flow
+    // method and are no longer read.
     const result = await pool.query(
       `SELECT address,
               ${col('pnl')},
               ${col('pnl_pct')},
               ${col('volume')},
               ${col('trade_count')},
-              ${col('win_count')},
-              ${col('loss_count')},
-              ${col('best_trade')},
-              ${col('worst_trade')},
-              ${col('max_drawdown')},
               ${has.has('updated_at') ? 'updated_at' : 'NOW() AS updated_at'}
        FROM leaderboard
        WHERE period = $1
@@ -52,30 +53,25 @@ router.get('/', async (req, res) => {
       'SELECT COUNT(*) FROM leaderboard WHERE period = $1', [period]
     );
 
+    // Where the period's PnL is measured from: the start of the window, or the first
+    // snapshot on record while history is shorter than the window (pnlHistoryShort).
+    const since = results.pnlSince(period, await results.oldestSnapshotAt().catch(() => null));
+
     res.json({
       period, sortBy,
-      traders: result.rows.map((r, i) => {
-        const wins = Number(r.win_count) || 0;
-        const losses = Number(r.loss_count) || 0;
-        // win_count + loss_count = number of (trader, market) buckets that
-        // settled with non-zero cashflow. trade_count is total fills, which
-        // is a different denominator and would deflate the win rate when a
-        // trader scales into a position with several partial fills.
-        const decided = wins + losses;
-        return {
-          rank: offset + i + 1,
-          address: r.address,
-          pnl: Number(r.pnl) || 0,
-          pnlPct: Number(r.pnl_pct) || 0,
-          volume: Number(r.volume) || 0,
-          trades: Number(r.trade_count) || 0,
-          wins,
-          losses,
-          winRate: decided > 0 ? ((wins / decided) * 100).toFixed(1) : '0',
-          bestTrade: Number(r.best_trade) || 0,
-          worstTrade: Number(r.worst_trade) || 0,
-        };
-      }),
+      pnlSince: since.since,
+      pnlHistoryShort: since.short,
+      traders: result.rows.map((r, i) => ({
+        rank: offset + i + 1,
+        address: r.address,
+        pnl: Number(r.pnl) || 0,
+        pnlPct: Number(r.pnl_pct) || 0, // return on deposits, percent
+        volume: Number(r.volume) || 0,
+        trades: Number(r.trade_count) || 0,
+        // Kept for clients that still print it (copy-trading page): there is no win
+        // rate any more, and "-" is not a made-up zero.
+        winRate: '-',
+      })),
       total: Number(countResult.rows[0].count),
       limit, offset,
     });

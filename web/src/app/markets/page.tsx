@@ -195,7 +195,7 @@ export default function MarketsPage() {
         <div className="bg-surface border border-red/30 rounded-xl" role="alert">
           <EmptyState
             label="Markets are unavailable right now"
-            hint={`The trade API did not answer (${loadError}). Retrying automatically — the chain itself is unaffected; check status.mersennet.com if this persists.`}
+            hint={`The trade API did not answer (${loadError}). Retrying automatically. The chain itself is unaffected; check status.mersennet.com if this persists.`}
           />
         </div>
       )}
@@ -288,7 +288,7 @@ export default function MarketsPage() {
                   ) : (
                     <>
                       <span className="text-[13px] font-mono font-semibold text-foreground block tabular-nums">
-                        {t ? formatPrice(t.markPrice) : '—'}
+                        {t ? formatPrice(t.markPrice) : '-'}
                       </span>
                       <span className={cn('text-[10.5px] font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
                         {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
@@ -365,18 +365,18 @@ export default function MarketsPage() {
                     </td>
                     {quiet ? (
                       <td colSpan={6} className="px-3 py-3 text-right text-[11px] text-dim">
-                        Listed on-chain — no trades yet
+                        Listed on-chain, no trades yet
                       </td>
                     ) : (
                       <>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '—'}</td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</td>
                         <td className={cn('px-3 py-3 text-right font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
                           {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
                         </td>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground/70">{t ? `$${formatNumber(t.volume24h ?? 0)}` : '—'}</td>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground/70">{t ? formatNumber(t.trades24h ?? 0, 0) : '—'}</td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground/70">{t ? `$${formatNumber(t.volume24h ?? 0)}` : '-'}</td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground/70">{t ? formatNumber(t.trades24h ?? 0, 0) : '-'}</td>
                         <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground/70">
-                          {t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '—'}
+                          {t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '-'}
                         </td>
                       </>
                     )}
@@ -411,8 +411,8 @@ export default function MarketsPage() {
                 </div>
                 <MiniChart marketId={m.id} height={72} />
                 <div className="flex items-center justify-between mt-2">
-                  <span className="font-mono text-[13px] font-semibold text-foreground tabular-nums">{t ? formatPrice(t.markPrice) : '—'}</span>
-                  <span className="text-[9.5px] text-dim font-mono">Vol {t ? `$${formatNumber(t.volume24h ?? 0)}` : '—'}</span>
+                  <span className="font-mono text-[13px] font-semibold text-foreground tabular-nums">{t ? formatPrice(t.markPrice) : '-'}</span>
+                  <span className="text-[9.5px] text-dim font-mono">Vol {t ? `$${formatNumber(t.volume24h ?? 0)}` : '-'}</span>
                 </div>
               </button>
             );
@@ -470,7 +470,7 @@ export default function MarketsPage() {
               {/* Hero: mark price + change chip */}
               <div className="flex items-end justify-between mb-4 pb-4 border-b border-border/60">
                 <span className="text-[22px] text-foreground font-mono font-semibold tabular-nums leading-none">
-                  {t ? formatPrice(t.markPrice) : '—'}
+                  {t ? formatPrice(t.markPrice) : '-'}
                 </span>
                 <span className={cn(
                   'text-[11.5px] font-mono font-semibold px-2 py-1 rounded-md tabular-nums leading-none',
@@ -482,9 +482,9 @@ export default function MarketsPage() {
 
               {/* Stats row: Volume / Trades / Open interest (no funding exists on the testnet CLOB) */}
               <div className="grid grid-cols-3 gap-3">
-                <Stat label="24h Volume" value={t ? `$${formatNumber(t.volume24h)}` : '—'} />
-                <Stat label="24h Trades" value={t ? formatNumber(t.trades24h ?? 0, 0) : '—'} />
-                <Stat label="Open interest" value={t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '—'} />
+                <Stat label="24h Volume" value={t ? `$${formatNumber(t.volume24h)}` : '-'} />
+                <Stat label="24h Trades" value={t ? formatNumber(t.trades24h ?? 0, 0) : '-'} />
+                <Stat label="Open interest" value={t?.openInterest != null ? `$${formatNumber(t.openInterest)}` : '-'} />
               </div>
             </div>
           );

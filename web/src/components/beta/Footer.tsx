@@ -10,7 +10,7 @@ const FOOTER_LINKS = [
     links: [
       { label: 'Trade', href: '/trade' },
       { label: 'Markets', href: '/markets' },
-      { label: 'Maker Vault', href: '/vault' },
+      { label: 'Maker vault', href: '/vault' },
       { label: 'Staking & validators', href: '/staking' },
       { label: 'Points', href: '/points' },
     ],

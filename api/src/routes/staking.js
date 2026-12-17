@@ -2,6 +2,8 @@ const { Router } = require('express');
 const pool = require('../db/pool');
 const { strictLimiter } = require('../middleware/rateLimit');
 const { sendError } = require('../middleware/httpError');
+const chain = require('../services/chain');
+const { networkTotalsFrom } = require('../services/networkTotals');
 
 const router = Router();
 const UNBOND_DAYS = 7;
@@ -11,16 +13,21 @@ function validateAddress(addr) {
   return typeof addr === 'string' && ETH_ADDR_RE.test(addr);
 }
 
+// Staking is native to the chain (staking precompile 0x…0400). The DB-only simulation these
+// routes used to read was retired in September; its tables are empty, so they answered zeros.
 router.get('/state', async (req, res) => {
   try {
-    const state = await pool.query('SELECT * FROM staking_state WHERE id = 1');
-    const s = state.rows[0];
-    if (!s) return res.json({ totalStaked: 0, totalRewardsDistributed: 0, rewardRate: 0, stakersCount: 0 });
+    const vset = await chain.rpcCall('mersennet_validatorSet', []);
+    const t = networkTotalsFrom(null, vset, null, chain.unitsToMrsn);
+    res.set('Cache-Control', 'public, max-age=15');
     res.json({
-      totalStaked: Number(s.total_staked),
-      totalRewardsDistributed: Number(s.total_rewards_distributed),
-      rewardRate: Number(s.reward_rate),
-      stakersCount: s.stakers_count,
+      source: 'chain',
+      totalStaked: t.totalStaked,        // MRSN, self-stake + delegations of every registered validator
+      delegated: t.delegated,            // MRSN delegated by other wallets
+      validators: t.validators,
+      activeValidators: t.activeValidators,
+      // Fields of the retired simulation, kept so old clients do not break.
+      totalRewardsDistributed: null, rewardRate: null, stakersCount: null,
     });
   } catch (e) {
     console.error('[staking] GET /state error:', e.message);
@@ -28,30 +35,12 @@ router.get('/state', async (req, res) => {
   }
 });
 
-router.get('/user/:address', async (req, res) => {
-  try {
-    const addr = req.params.address.toLowerCase();
-    if (!validateAddress(addr)) return res.status(400).json({ error: 'Invalid address' });
-
-    const bal = await pool.query('SELECT * FROM staking_balance WHERE address = $1', [addr]);
-    const history = await pool.query(
-      'SELECT action, amount, created_at FROM staking WHERE address = $1 ORDER BY created_at DESC LIMIT 50',
-      [addr]
-    );
-
-    const b = bal.rows[0] || { staked: 0, rewards_pending: 0, unbonding: 0, unbond_available_at: null };
-    res.json({
-      address: addr,
-      staked: Number(b.staked),
-      rewardsPending: Number(b.rewards_pending),
-      unbonding: Number(b.unbonding),
-      unbondAvailableAt: b.unbond_available_at,
-      history: history.rows,
-    });
-  } catch (e) {
-    console.error('[staking] GET /user error:', e.message);
-    sendError(res, e, 'staking');
-  }
+router.get('/user/:address', (req, res) => {
+  if (!validateAddress(String(req.params.address).toLowerCase())) return res.status(400).json({ error: 'Invalid address' });
+  res.status(410).json({
+    error: 'Retired: staking is on-chain. Read a wallet\'s delegations from the staking precompile (0x…0400: getDelegation, getUnbonding) or on trade.mersennet.com/staking.',
+    code: 'RETIRED',
+  });
 });
 
 router.post('/stake', strictLimiter, async (req, res) => {

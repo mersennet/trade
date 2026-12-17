@@ -27,7 +27,14 @@ const PAGES = [
   { path: '/staking', must: ['text=/Validator set/i', 'button:has-text("Delegate")'] },
   { path: '/testnet', must: ['text=/faucet/i'] },
   { path: '/api', must: ['text=/REST Endpoints/i'] },
-  { path: '/options', must: ['text=/Preview/i'] },
+  { path: '/analytics', must: ['text=/Analytics/i', 'button:has-text("Connect")'] },
+  { path: '/whales', must: ['text=/Large trades/i'] },
+  { path: '/competitions', must: ['text=/Weekly sprint/i', 'text=/Rules/i'] },
+  // The one page still behind the Preview banner.
+  { path: '/create-market', must: ['[data-testid="preview-banner"]'] },
+  // Hidden until the chain supports them (web/src/config/hiddenRoutes.ts): "not found".
+  { path: '/options', notFound: true, must: ['text=/Page not found/i'] },
+  { path: '/copy-trading', notFound: true, must: ['text=/Page not found/i'] },
 ];
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
@@ -53,7 +60,9 @@ for (const vp of VIEWPORTS) {
     const label = `${vp.name.padEnd(7)} ${p.path}`;
     try {
       const res = await page.goto(BASE + p.path, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      if (!res || res.status() >= 400) throw new Error(`HTTP ${res && res.status()}`);
+      if (p.notFound) {
+        if (!res || res.status() !== 404) throw new Error(`HTTP ${res && res.status()}, expected 404 for a hidden page`);
+      } else if (!res || res.status() >= 400) throw new Error(`HTTP ${res && res.status()}`);
       await page.waitForTimeout(3500); // data fetches, hydration
       const body = await page.evaluate(() => document.body.innerText);
       if (/Application error|Something went wrong|This page could not be found/i.test(body)) throw new Error('error page rendered');

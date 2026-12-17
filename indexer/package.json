@@ -6,11 +6,12 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "backfill": "node index.js --backfill"
+    "backfill": "node index.js --backfill",
+    "test": "./test-reorg.sh"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
     "pg": "^8.13.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.3"
   }
 }

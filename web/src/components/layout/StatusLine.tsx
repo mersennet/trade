@@ -57,7 +57,7 @@ export default function StatusLine() {
         target="_blank"
         rel="noopener noreferrer"
         className={`flex items-center gap-1.5 transition-colors ${healthy ? 'text-green' : 'text-yellow'} hover:text-primary-bright`}
-        title="Live Mersennet chain status — opens the explorer"
+        title="Live Mersennet chain status (opens the explorer)"
       >
         <span className={`w-1.5 h-1.5 rounded-full ${healthy ? 'bg-green animate-pulse' : 'bg-yellow'}`} />
         {block > 0 ? `BLOCK ${block.toLocaleString()}` : 'CHAIN …'}
