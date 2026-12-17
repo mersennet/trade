@@ -125,7 +125,7 @@ export default function ReferralsPage() {
     <div className="page-shell space-y-6">
       <div className="text-center mb-6">
         <h1 className="page-title">Referrals & Builder Codes</h1>
-        <p className="page-sub mx-auto">Earn points by referring traders; tag your integration's orders with a builder code</p>
+        <p className="page-sub mx-auto">Earn points by referring traders; tag your integration&apos;s orders with a builder code</p>
       </div>
 
       {/* The link first. Creating it registers a builder code, which the wallet
@@ -200,7 +200,7 @@ export default function ReferralsPage() {
       <div className="grid md:grid-cols-2 gap-4">
         <div className="bg-surface border border-border rounded-xl p-4">
           <h3 className="text-xs font-medium text-foreground uppercase tracking-wider mb-2">Referral Program</h3>
-          <p className="text-sm text-dim mb-3">Earn 10% of referred traders' trading points</p>
+          <p className="text-sm text-dim mb-3">Earn 10% of referred traders&apos; trading points</p>
           <div className="space-y-2">
             <div className="flex justify-between text-sm">
               <span className="text-dim">Your Referral Points</span>
