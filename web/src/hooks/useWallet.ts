@@ -188,11 +188,13 @@ export function useWallet() {
     const rpc = await readRpc();
     const balance = (await rpc.getBalance(address)).toString();
 
+    // Off the wallet this replaces, before the new one takes its place: a wallet the
+    // user has left must not change or end the session of the one they picked.
+    removeListeners();
     eipRef.current = eip;
     activeProvider = eip;
     setWallet({ address, provider, signer, balance });
 
-    removeListeners();
     const handler = async (accs: unknown) => {
       const a = accs as string[];
       if (!a || a.length === 0) { disconnect(); return; }
