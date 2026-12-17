@@ -314,7 +314,7 @@ function BoardTable({ rows, viewer, empty }: { rows: BoardRow[]; viewer?: string
 function HowToEarn() {
   const link = 'text-primary hover:underline';
   const ways: { action: string; desc: ReactNode }[] = [
-    { action: 'Trading',       desc: '1 point per $1 traded (both sides of a fill, maker and taker count the same), on the first $100,000 of volume per wallet per day (UTC). Counted from your on-chain volume and updated every few minutes. Volume above the daily cap still counts for the weekly sprint.' },
+    { action: 'Trading',       desc: '1 point per $1 traded (both sides of a fill, maker and taker count the same), on the first $100,000 of volume per wallet per day (UTC). Counted from your on-chain volume and updated every few minutes. Trades in the markets this terminal lists count; from block 5,254,200 (about midnight UTC, 18 Dec 2026) trades in a market somebody else created earn nothing. Volume above the daily cap still counts for the weekly sprint.' },
     { action: 'Node runner',   desc: '500 points a day per operator wallet with a verified, online node (one node counts per operator). Verify yours in the box on this page.' },
     { action: 'Vault LP',      desc: <>0.1 point per MRSN per day deposited in the <Link href="/vault" className={link}>maker vault</Link> (1,000 MRSN for a day = 100 points), credited every few minutes. Deposits opened September 20, 2026 (block 1,605,600).</> },
     { action: 'Referrals',     desc: <>10% of referee trading points: share your code from the <Link href="/referrals" className={link}>Referrals page</Link>; the referee confirms with one signature</> },

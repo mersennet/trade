@@ -146,14 +146,15 @@ function resultStanding(board, standings, address, minVolume = RESULT_MIN_VOLUME
 /** This week's volume per wallet, largest first. $1 = start of the week, $2 = rows. */
 function standingsSql() {
   const scale = chain.priceScaleSql('market_id');
+  const listed = chain.listedTradeSql();
   return `
     SELECT address, SUM(volume)::float8 AS volume, COUNT(*)::int AS trades
       FROM (
         SELECT LOWER(taker) AS address, price * size / ${scale} AS volume
-          FROM trades WHERE taker IS NOT NULL AND block_timestamp >= $1
+          FROM trades WHERE taker IS NOT NULL AND block_timestamp >= $1 AND ${listed}
         UNION ALL
         SELECT LOWER(maker) AS address, price * size / ${scale} AS volume
-          FROM trades WHERE maker IS NOT NULL AND block_timestamp >= $1
+          FROM trades WHERE maker IS NOT NULL AND block_timestamp >= $1 AND ${listed}
       ) sides
      WHERE address NOT LIKE '0x00000000000000000000000000000000000000%'
        AND address NOT IN (SELECT address FROM excluded_addresses)

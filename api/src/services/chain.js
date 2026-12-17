@@ -805,6 +805,14 @@ function priceScaleOf(marketId) {
   return m && m.priceScale ? m.priceScale : 1;
 }
 
+// The indexer's points rule (indexer/index.js countedTradeSql): from this block a trade counts
+// for points and the weekly sprint only in a listed market.
+const LISTED_ONLY_FROM = Number(process.env.POINTS_LISTED_ONLY_FROM ?? 5254200);
+/** SQL fragment: the trade is in a listed market, or from before the rule. */
+function listedTradeSql() {
+  return `(market_id = ANY(ARRAY[${[...LISTED_IDS].join(',')}]) OR block_number < ${Number.isSafeInteger(LISTED_ONLY_FROM) ? LISTED_ONLY_FROM : 0})`;
+}
+
 /** SQL fragment: divide a chain price by its market's scale (`col` is the market_id column). */
 function priceScaleSql(col = 'market_id') {
   const cases = ALL_MARKETS.filter((m) => m.priceScale && m.priceScale !== 1)
@@ -827,6 +835,7 @@ module.exports = {
   refreshMarkets,
   priceScaleOf,
   priceScaleSql,
+  listedTradeSql,
   notionalSql,
   toHumanPrice,
   toChainPrice,
