@@ -1,4 +1,5 @@
 'use client';
+import { walletErrorText } from '@/lib/walletErrorText';
 import { knownScale } from '@/lib/priceScale';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useStore } from '@/stores/useStore';
@@ -333,7 +334,7 @@ export default function PositionsTable({ folded = false, onFoldChange }: { folde
       const raw = (e as Error).message || '';
       const msg = useOneClick && /insufficient funds|insufficient balance for gas/i.test(raw)
         ? `Your one-click agent key is out of gas. Top it up in Settings (${AGENT_GAS_TOPUP_MRSN} MRSN lasts thousands of orders).`
-        : raw;
+        : walletErrorText(e);
       // Declined in the wallet: one plain line, not the wallet library's dump
       // of the whole transaction.
       const code = (e as { code?: unknown }).code;
