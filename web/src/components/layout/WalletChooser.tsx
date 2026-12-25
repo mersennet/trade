@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { requestWalletAnnouncements, useAnnouncedWallets, type WalletChoice } from '@/hooks/useWallet';
 import { WALLETCONNECT_PROJECT_ID } from '@/lib/walletconnect';
+import TermsLine, { acceptTerms } from '@/components/shared/TermsLine';
 
 /** The docs' wallet guide (network details, MetaMask steps). */
 const WALLET_GUIDE = 'https://docs.mersennet.com/getting-started/wallet-setup/';
@@ -59,6 +60,8 @@ export default function WalletChooser({ open, onClose, onPick }: {
 
   if (!open || typeof document === 'undefined') return null;
 
+  const pick = (p: WalletPick) => { acceptTerms(); onPick(p); };
+
   const legacy = typeof window !== 'undefined' ? window.ethereum : undefined;
   const walletConnect = !!WALLETCONNECT_PROJECT_ID;
   const row = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left border border-transparent hover:bg-surface-2 hover:border-border focus-visible:bg-surface-2 focus-visible:border-primary/50 outline-none transition-colors';
@@ -99,7 +102,7 @@ export default function WalletChooser({ open, onClose, onPick }: {
         <ul className="px-2 py-3 space-y-0.5">
           {wallets.map((w) => (
             <li key={w.id}>
-              <button type="button" data-wallet-entry onClick={() => onPick({ kind: 'injected', choice: { provider: w.provider, rdns: w.rdns || undefined } })} className={row}>
+              <button type="button" data-wallet-entry onClick={() => pick({ kind: 'injected', choice: { provider: w.provider, rdns: w.rdns || undefined } })} className={row}>
                 <span className={tile}>
                   {w.icon
                     // eslint-disable-next-line @next/next/no-img-element
@@ -115,7 +118,7 @@ export default function WalletChooser({ open, onClose, onPick }: {
           ))}
           {wallets.length === 0 && legacy && (
             <li>
-              <button type="button" data-wallet-entry onClick={() => onPick({ kind: 'injected', choice: { provider: legacy } })} className={row}>
+              <button type="button" data-wallet-entry onClick={() => pick({ kind: 'injected', choice: { provider: legacy } })} className={row}>
                 <span className={tile}><WalletGlyph /></span>
                 <span className="min-w-0">
                   <span className={name}>Browser wallet</span>
@@ -137,7 +140,7 @@ export default function WalletChooser({ open, onClose, onPick }: {
           )}
           {walletConnect && (
             <li>
-              <button type="button" data-wallet-entry onClick={() => onPick({ kind: 'walletconnect' })} className={row}>
+              <button type="button" data-wallet-entry onClick={() => pick({ kind: 'walletconnect' })} className={row}>
                 <span className={tile}>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 20h3v-3" />
@@ -155,10 +158,13 @@ export default function WalletChooser({ open, onClose, onPick }: {
           )}
         </ul>
 
-        <p className="px-4 py-3 border-t border-border text-[13px] text-dim">
-          No wallet yet?{' '}
-          <a href={WALLET_GUIDE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Read the wallet guide</a>
-        </p>
+        <div className="px-4 py-3 border-t border-border text-[13px] text-dim space-y-1.5">
+          <p>
+            No wallet yet?{' '}
+            <a href={WALLET_GUIDE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Read the wallet guide</a>
+          </p>
+          <TermsLine />
+        </div>
       </div>
     </div>,
     document.body,

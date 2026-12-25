@@ -6,7 +6,6 @@ import Shell from '@/components/layout/Shell';
 import BottomBar from '@/components/layout/BottomBar';
 import StatusLine from '@/components/layout/StatusLine';
 import WrongNetworkModal from '@/components/shared/WrongNetworkModal';
-import WelcomeModal from '@/components/beta/WelcomeModal';
 
 const SITE_URL = 'https://trade.mersennet.com';
 const OG_IMAGE = `${SITE_URL}/og-image.png`;
@@ -86,7 +85,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Shell>{children}</Shell>
           <BottomBar />
           <StatusLine />
-          <WelcomeModal />
           <WrongNetworkModal />
         </Providers>
       </body>
