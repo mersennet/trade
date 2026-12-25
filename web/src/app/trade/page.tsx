@@ -157,21 +157,19 @@ export default function TradePage() {
   useEffect(() => {
     if (depositRequestTs) goTab('trade');
   }, [depositRequestTs, goTab]);
-  // First visit on a phone: open on the Trade tab, where the connect / faucet /
-  // deposit checklist lives, instead of a chart with nothing to do. Returning
-  // visitors (a wallet session or a finished checklist) keep the chart.
+  // On a phone everybody opens on the market. A wallet whose checklist is not
+  // finished goes to the Trade tab once per visit, where its next step is:
+  // when it reconnects, or right after the visitor connects it.
+  const walletAddress = useStore((s) => s.wallet.address);
   useEffect(() => {
-    if (typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches) return;
-    if (sessionStorage.getItem('mersennet-trade_mobile_landed')) return;
-    const t = setTimeout(() => {
-      const st = useStore.getState();
-      const hasWallet = !!st.wallet.address;
-      const done = hasWallet && localStorage.getItem(`mersennet-trade_onboarding_done_${st.wallet.address!.toLowerCase()}`) === '1';
-      if (!hasWallet || !done) goTab('trade');
+    if (!walletAddress || window.matchMedia('(min-width: 768px)').matches) return;
+    try {
+      if (sessionStorage.getItem('mersennet-trade_mobile_landed')) return;
       sessionStorage.setItem('mersennet-trade_mobile_landed', '1');
-    }, 700);
-    return () => clearTimeout(t);
-  }, [goTab]);
+      if (localStorage.getItem(`mersennet-trade_onboarding_done_${walletAddress.toLowerCase()}`) === '1') return;
+    } catch { /* storage unavailable: the checklist is still the better place */ }
+    goTab('trade');
+  }, [walletAddress, goTab]);
   // The faucet's "Place your first trade" CTA links to /trade?deposit=1:
   // open the account panel in deposit mode so claim → deposit is one motion.
   useEffect(() => {

@@ -6,6 +6,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { cn } from '@/lib/utils';
 import { getDefaultChain } from '@/lib/chain';
 import { startPoll } from '@/lib/poll';
+import { startTour } from '@/components/trade/OnboardingTour';
 
 /**
  * First-trade checklist shown until the wallet has completed the onboarding
@@ -111,12 +112,16 @@ export default function GettingStarted() {
   if (!isConnected || !address) {
     return (
       <div className="bg-surface border border-primary/20 rounded-xl md:rounded-none md:border-0 md:border-b p-3 shrink-0" data-testid="getting-started">
-        <p className="text-[11px] font-semibold text-foreground mb-2">
-          Getting started <span className="text-dim font-normal">· 0 of 5 done</span>
-        </p>
+        <div className="flex items-baseline justify-between mb-2">
+          <p className="text-[11px] font-semibold text-foreground">
+            Getting started <span className="text-dim font-normal">· 0 of 5 done</span>
+          </p>
+          {/* The tour points at the desktop layout: a phone shows one part at a time. */}
+          <button type="button" onClick={startTour} className="hidden md:block text-[10px] text-dim hover:text-foreground underline underline-offset-2" data-testid="show-me-around">Show me around</button>
+        </div>
         <div className="flex items-center gap-2">
           <StepMark n={1} done={false} current />
-          <span className="text-[11px] flex-1 text-foreground">Connect a wallet <span className="block text-[10px] text-dim">A browser wallet or WalletConnect. Testnet, nothing at stake.</span></span>
+          <span className="text-[11px] flex-1 text-foreground">Connect a wallet <span className="block text-[10px] text-dim">Testnet: free tokens, nothing at stake.</span></span>
           <button
             onClick={() => requestConnect()}
             className="text-[10px] text-primary hover:underline font-medium"
