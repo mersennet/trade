@@ -99,6 +99,14 @@ async function initTables() {
     forwarded BOOLEAN NOT NULL DEFAULT FALSE,
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  // The team's own reminders are sent by another program through this bot: the poller only notes which
+  // chat asked for them (a code made elsewhere) or stopped them (no code). One row per chat.
+  await pool.query(`CREATE TABLE IF NOT EXISTS alert_team_chats (
+    chat_id BIGINT PRIMARY KEY,
+    username TEXT,
+    code TEXT,
+    at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS alert_state (
     address TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -168,6 +176,21 @@ async function unlinkAddress(address, kind) {
   else await pool.query('DELETE FROM alert_links WHERE address = $1', [address.toLowerCase()]);
 }
 
+/**
+ * `/start team_<code>` and `/stop` of a chat, noted for the program that sends the team's reminders.
+ * True when the message was only for that program: it answers the chat itself.
+ */
+async function noteTeamChat(db, bot, { chatId, username, cmd, arg }) {
+  if (bot.id !== 'node') return false;
+  const asks = cmd === '/start' && /^team_[\w-]{16,48}$/.test(arg || '');
+  if (!asks && cmd !== '/stop') return false;
+  await db.query(
+    `INSERT INTO alert_team_chats (chat_id, username, code) VALUES ($1, $2, $3)
+     ON CONFLICT (chat_id) DO UPDATE SET username = EXCLUDED.username, code = EXCLUDED.code, at = NOW()`,
+    [chatId, username, asks ? arg.slice(5) : null]);
+  return asks;
+}
+
 // ─── bot poller (/start <code>, /status, /stop, report frequency) ──────────
 const FREQS = { '/daily': 'daily', '/weekly': 'weekly', '/monthly': 'monthly', '/noreport': 'off' };
 async function pollOnce(bot) {
@@ -191,6 +214,7 @@ async function pollOnce(bot) {
       ? '/status: your delegations now\n/daily · /weekly · /monthly: how often the report comes (weekly by default)\n/noreport: no reports, alerts only\n/stop: unlink'
       : '/status: current state of your linked addresses\n/stop: unlink';
     try {
+      if (await noteTeamChat(pool, bot, { chatId, username, cmd, arg })) continue;
       if (cmd === '/start' && arg) {
         const c = await pool.query(
           `SELECT address, kind FROM alert_link_codes WHERE code = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '15 minutes'`, [arg]);
@@ -767,4 +791,4 @@ function start() {
   }).catch((e) => console.error('[alerts] init:', e.message));
 }
 
-module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, fillLines, handleReply, BOTS };
+module.exports = { start, initTables, botName, botFor, linkMessage, verifyLinkSignature, createLinkCode, linksFor, unlinkAddress, KINDS, statusText, tick, delegationsOf, delegatorStatusLines, reportPeriod, reportTick, pollOnce, fireOnce, fillLines, handleReply, noteTeamChat, BOTS };
