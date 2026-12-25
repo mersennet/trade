@@ -175,7 +175,7 @@ export default function MarketSelector({ market, markets, tickers, onSelect }: {
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="text-primary shrink-0"><polyline points="20 6 9 17 4 12" /></svg>
                     )}
                   </span>
-                  <span className="text-right text-[13px] font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</span>
+                  <span className="text-right text-[13px] font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice, m.priceScale) : '-'}</span>
                   <span className={cn('text-right text-[13px] font-mono tabular-nums', !t ? 'text-dim' : ch >= 0 ? 'text-green' : 'text-red')}>
                     {t ? `${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%` : '-'}
                   </span>

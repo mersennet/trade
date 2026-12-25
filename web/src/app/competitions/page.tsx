@@ -300,7 +300,7 @@ export default function CompetitionsPage() {
                 ))} bonus points, added to their points within minutes of Monday 00:00 UTC.</li>
                 <li>There is nothing to join: every wallet that trades is in the standings.</li>
                 <li>The network&apos;s market-making bots, the Maker Vault and wallets excluded from points are not ranked.</li>
-                <li>The award counts the same trades as trading points do, so volume on a market that earns no points does not count for the prize.</li>
+                <li>The award counts the same trades as trading points do, so volume on a market that earns no points does not count for the prize. From block 5,254,200 (about midnight UTC, 18 Dec 2026) that includes every market not listed in the terminal.</li>
                 <li>Points are a record of testnet activity and have no monetary value. See <Link href="/points" className="text-primary hover:underline">Points</Link> and the <Link href="/terms" className="text-primary hover:underline">terms</Link>.</li>
               </ul>
             </section>

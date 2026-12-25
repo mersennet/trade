@@ -1,4 +1,5 @@
 'use client';
+import { knownScale } from '@/lib/priceScale';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { useStore } from '@/stores/useStore';
 import { api } from '@/lib/api';
@@ -20,6 +21,7 @@ const MENU_TICK = (
   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="20 6 9 17 4 12" /></svg>
 );
 type ChartType = 'candles' | 'line' | 'area';
+const CHART_TYPE_KEY = 'mersennet:chart-type';
 type ChartMode = 'price' | 'depth' | 'heatmap';
 type DrawingTool = 'none' | 'hline' | 'trendline' | 'fib';
 
@@ -189,14 +191,15 @@ function formatAxisTime(time: unknown, tf: string): string {
 // "0.02" on the price axis — useless for traders. Pick a sane precision based
 // on the magnitude of the live price so each market shows enough significant
 // digits to distinguish individual ticks.
-function pricePrecision(p: number): { precision: number; minMove: number } {
+function pricePrecision(p: number, scale?: number): { precision: number; minMove: number } {
+  // The market's own steps once they are known: whole dollars on BTC, cents on SOL.
+  if (scale && scale > 0) { const d = Math.round(Math.log10(scale)); return { precision: d, minMove: 1 / scale }; }
   const v = Math.abs(Number(p));
   if (!isFinite(v) || v === 0)         return { precision: 2, minMove: 0.01 };
-  if (v >= 1000)                       return { precision: 2, minMove: 0.01 };
-  if (v >= 100)                        return { precision: 2, minMove: 0.01 };
-  if (v >= 10)                         return { precision: 3, minMove: 0.001 };
-  if (v >= 1)                          return { precision: 4, minMove: 0.0001 };
-  if (v >= 0.1)                        return { precision: 5, minMove: 0.00001 };
+  // As formatPrice without a scale: whole dollars, cents, then finer.
+  if (v >= 1000)                       return { precision: 0, minMove: 1 };
+  if (v >= 1)                          return { precision: 2, minMove: 0.01 };
+  if (v >= 0.1)                        return { precision: 4, minMove: 0.0001 };
   if (v >= 0.01)                       return { precision: 6, minMove: 0.000001 };
   if (v >= 0.001)                      return { precision: 7, minMove: 0.0000001 };
   return                                      { precision: 8, minMove: 0.00000001 };
@@ -224,7 +227,18 @@ export default function Chart() {
   const chartRef = useRef<any>(null);
   const seriesRefs = useRef<Record<string, any>>({});
   const [tf, setTf] = useState<string>('1h');
-  const [chartType, setChartType] = useState<ChartType>('candles');
+  // What the visitor picked last is kept. Until then MRSN opens as a line: only its own
+  // market maker moves it, so its candles are a flat band with long wicks.
+  const [pickedType, setPickedType] = useState<ChartType | null>(null);
+  useEffect(() => {
+    try { const v = localStorage.getItem(CHART_TYPE_KEY); if (v === 'candles' || v === 'line' || v === 'area') setPickedType(v); } catch { /* private mode */ }
+  }, []);
+  const setChartType = (v: ChartType) => { setPickedType(v); try { localStorage.setItem(CHART_TYPE_KEY, v); } catch { /* private mode */ } };
+  const chartType: ChartType = pickedType ?? (market.base === 'MRSN' ? 'line' : 'candles');
+  // MRSN's last trade jumps between its maker's bid and ask: its line follows the middle of
+  // each period, on a scale of at least 2% of the price, so ten cents do not look like a storm.
+  const quiet = market.base === 'MRSN';
+  const lineValue = (c: { high: number; low: number; close: number }) => (quiet ? (c.high + c.low) / 2 : c.close);
   const [chartMode, setChartMode] = useState<ChartMode>('price');
   const [showMA, setShowMA] = useState(true);
   const [showRSI, setShowRSI] = useState(false);
@@ -378,7 +392,7 @@ export default function Chart() {
     // ticker tick lands.
     const seedT = tickers[market.id] as { markPrice?: number; oracleMarkUsd?: number } | undefined;
     const seedPrice = seedT?.oracleMarkUsd || seedT?.markPrice || 0;
-    const initialFmt = pricePrecision(seedPrice);
+    const initialFmt = pricePrecision(seedPrice, market.priceScale ?? knownScale(market.id));
     const priceFormatOpt = { type: 'price' as const, precision: initialFmt.precision, minMove: initialFmt.minMove };
 
     let mainSeries: any;
@@ -400,6 +414,15 @@ export default function Chart() {
         lineColor: '#2bd96a', lineWidth: 2,
         priceFormat: priceFormatOpt,
       });
+    }
+    if (quiet && chartType !== 'candles') {
+      mainSeries.applyOptions({ autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } | null } | null) => {
+        const r = original();
+        if (!r?.priceRange) return r;
+        const { minValue: lo, maxValue: hi } = r.priceRange;
+        const pad = Math.max(0, ((hi + lo) * 0.01 - (hi - lo)) / 2);
+        return { ...r, priceRange: { minValue: lo - pad, maxValue: hi + pad } };
+      } });
     }
     seriesRefs.current.main = mainSeries;
 
@@ -709,7 +732,7 @@ export default function Chart() {
     const t = tickers[market.id] as { markPrice?: number; oracleMarkUsd?: number } | undefined;
     const p = t?.oracleMarkUsd || t?.markPrice || 0;
     if (!p) return;
-    const fmt = pricePrecision(p);
+    const fmt = pricePrecision(p, market.priceScale ?? knownScale(market.id));
     if (lastPrecisionRef.current === fmt.precision) return;
     lastPrecisionRef.current = fmt.precision;
     try {
@@ -717,7 +740,7 @@ export default function Chart() {
         priceFormat: { type: 'price', precision: fmt.precision, minMove: fmt.minMove },
       });
     } catch { /* series not ready yet — buildChart will pick up the seed */ }
-  }, [market.id, tickers]);
+  }, [market.id, market.priceScale, tickers]);
 
   // Real-time candle updates from the tab's shared WebSocket (lib/wsHub), which
   // also reconnects after a dropped connection.
@@ -747,7 +770,7 @@ export default function Chart() {
           if (chartType === 'candles') {
             refs.main.update(updated);
           } else {
-            refs.main.update({ time: updated.time, value: updated.close });
+            refs.main.update({ time: updated.time, value: lineValue(updated) });
           }
           refs.volume?.update({
             time: updated.time, value: updated.volume,
@@ -803,14 +826,14 @@ export default function Chart() {
     if (!refs.main) return;
 
     if (chartType === 'candles') refs.main.setData(candles);
-    else refs.main.setData(candles.map((c: any) => ({ time: c.time, value: c.close })));
+    else refs.main.setData(candles.map((c: any) => ({ time: c.time, value: lineValue(c) })));
 
     refs.volume?.setData(candles.map((c: any) => ({
       time: c.time, value: c.volume ?? 0,
       color: c.close >= c.open ? 'rgba(43,217,106,0.25)' : 'rgba(255,77,61,0.25)',
     })));
 
-    const closes = candles.map((c: any) => c.close);
+    const closes = candles.map((c: any) => (chartType === 'candles' ? c.close : lineValue(c)));
     const times = candles.map((c: any) => c.time);
     const toSeries = (vals: (number | null)[]) => vals.map((v, i) => v !== null ? { time: times[i], value: v } : null).filter(Boolean);
 
@@ -1160,11 +1183,11 @@ export default function Chart() {
         <>
           {crosshairData && (
             <div className="flex items-center gap-2 md:gap-3 px-3 py-1 text-[10px] font-mono border-b border-border bg-surface/80 backdrop-blur-sm overflow-x-auto scrollbar-none">
-              <span className="text-muted">O</span><span className="text-foreground">{formatPrice(crosshairData.open)}</span>
-              <span className="text-muted">H</span><span className="text-green">{formatPrice(crosshairData.high)}</span>
-              <span className="text-muted">L</span><span className="text-red">{formatPrice(crosshairData.low)}</span>
+              <span className="text-muted">O</span><span className="text-foreground">{formatPrice(crosshairData.open, market.priceScale)}</span>
+              <span className="text-muted">H</span><span className="text-green">{formatPrice(crosshairData.high, market.priceScale)}</span>
+              <span className="text-muted">L</span><span className="text-red">{formatPrice(crosshairData.low, market.priceScale)}</span>
               <span className="text-muted">C</span>
-              <span className={crosshairData.close >= crosshairData.open ? 'text-green' : 'text-red'}>{formatPrice(crosshairData.close)}</span>
+              <span className={crosshairData.close >= crosshairData.open ? 'text-green' : 'text-red'}>{formatPrice(crosshairData.close, market.priceScale)}</span>
               <span className="text-muted">V</span><span className="text-foreground">{formatNumber(crosshairData.volume)}</span>
               {showMA && <><span className="text-[#fbbf24]">SMA20</span><span className="text-[#22d3ee]">EMA50</span></>}
               {showBB && <span className="text-primary/60">BB(20,2)</span>}

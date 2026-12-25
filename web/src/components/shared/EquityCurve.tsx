@@ -1,9 +1,12 @@
 'use client';
 import { useEffect, useRef } from 'react';
 
+// One array for every render without flows: a new [] each time would rebuild the chart.
+const NO_FLOWS: { time: string; amount: number }[] = [];
+
 /** Compact equity/PnL line chart (lightweight-charts), green when the final
  * value is up, red when down. Shared by Analytics, Portfolio and trader pages. */
-export default function EquityCurve({ data, height = 180 }: { data: { time: number; value: number }[]; height?: number }) {
+export default function EquityCurve({ data, height = 180, flows = NO_FLOWS }: { data: { time: number; value: number }[]; height?: number; flows?: { time: string; amount: number }[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<unknown>(null);
 
@@ -18,7 +21,7 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
     let chart: { remove: () => void; applyOptions: (o: unknown) => void } | null = null;
     let ro: ResizeObserver | null = null;
     (async () => {
-      const { createChart, LineSeries } = await import('lightweight-charts');
+      const { createChart, LineSeries, createSeriesMarkers } = await import('lightweight-charts');
       if (disposed || !containerRef.current) return;
       const c = createChart(containerRef.current, {
         width: containerRef.current.clientWidth,
@@ -80,6 +83,21 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       created.setData(points as any);
+      // Money put in (arrow up) or taken out: the line itself does not move with it.
+      const marks = new Map<number, number>();
+      for (const f of flows) {
+        const t = Math.floor(new Date(f.time).getTime() / 1000);
+        const at = t - (t % bucket);
+        if (at >= points[0].time && at <= points[points.length - 1].time) marks.set(at, (marks.get(at) || 0) + f.amount);
+      }
+      if (marks.size) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        createSeriesMarkers(created as any, [...marks].sort((a, b) => a[0] - b[0]).map(([time, amount]) => ({
+          time, position: amount > 0 ? 'belowBar' : 'aboveBar', shape: amount > 0 ? 'arrowUp' : 'arrowDown', color: '#8e9792', size: 0.8,
+          text: `${amount > 0 ? '+' : '-'}${Math.abs(amount).toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        })) as any);
+      }
       c.timeScale().fitContent();
 
       ro = new ResizeObserver(() => {
@@ -98,7 +116,7 @@ export default function EquityCurve({ data, height = 180 }: { data: { time: numb
       const c = chart;
       requestAnimationFrame(() => { try { c?.remove(); } catch { /* already disposed */ } });
     };
-  }, [data, height]);
+  }, [data, height, flows]);
 
   if (data.length < 2) {
     return (

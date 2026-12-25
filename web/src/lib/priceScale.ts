@@ -58,6 +58,11 @@ export function priceScaleSync(marketId: number): number {
   return scales.get(Number(marketId)) ?? 1;
 }
 
+/** The market's scale for formatPrice, or undefined while the markets are not loaded. */
+export function knownScale(marketId: number): number | undefined {
+  return scales.get(Number(marketId));
+}
+
 /** Round a human price to the market's finest tick (1 / scale). */
 export function roundToTick(human: number, scale: number): number {
   return Math.round(human * scale) / scale;

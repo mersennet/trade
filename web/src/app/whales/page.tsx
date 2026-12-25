@@ -1,4 +1,5 @@
 'use client';
+import { knownScale } from '@/lib/priceScale';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useWallet } from '@/hooks/useWallet';
@@ -151,7 +152,7 @@ export default function LargeTradesPage() {
                       <span className="ml-1.5">{t.role}</span>
                     </span>
                     <span className="shrink-0">
-                      <span className="font-mono">{formatNumber(t.size, 0)} @ {formatPrice(t.price)}</span>
+                      <span className="font-mono">{formatNumber(t.size, 0)} @ {formatPrice(t.price, knownScale(t.marketId))}</span>
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-dim">
@@ -206,7 +207,7 @@ export default function LargeTradesPage() {
                           )}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-right text-foreground/80">{formatPrice(t.price)}</td>
+                      <td className="px-3 py-2 text-right text-foreground/80">{formatPrice(t.price, knownScale(t.marketId))}</td>
                       <td className="px-3 py-2 text-right text-foreground/80">{formatNumber(t.size, 0)}</td>
                       <td className="px-3 py-2 text-right text-foreground font-semibold">{formatUsd(t.notional)}</td>
                       <td className="px-4 py-2 text-right">

@@ -39,18 +39,11 @@ export default function MarketsPage() {
   useEffect(() => {
     if (markets.length === 0) return;
     const fetchTickers = async () => {
-      const results = await Promise.allSettled(
-        markets.map((m) => api.getTicker(m.id).then((t) => ({ id: m.id, ticker: t })))
-      );
       const next: Record<number, Ticker> = {};
-      for (const r of results) {
-        if (r.status === 'fulfilled') next[r.value.id] = r.value.ticker;
-      }
+      for (const t of (await api.getTickers()).tickers || []) next[t.marketId] = t;
       setTickers((prev) => ({ ...prev, ...next }));
     };
-    fetchTickers();
-    // N requests per sweep (one per market) — jitter + hidden-tab pause matter
-    // most here.
+    fetchTickers().catch(() => {});
     return startPoll(fetchTickers, 5000);
   }, [markets]);
 
@@ -288,7 +281,7 @@ export default function MarketsPage() {
                   ) : (
                     <>
                       <span className="text-[13px] font-mono font-semibold text-foreground block tabular-nums">
-                        {t ? formatPrice(t.markPrice) : '-'}
+                        {t ? formatPrice(t.markPrice, m.priceScale) : '-'}
                       </span>
                       <span className={cn('text-[10.5px] font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
                         {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
@@ -369,7 +362,7 @@ export default function MarketsPage() {
                       </td>
                     ) : (
                       <>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice) : '-'}</td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">{t ? formatPrice(t.markPrice, m.priceScale) : '-'}</td>
                         <td className={cn('px-3 py-3 text-right font-mono tabular-nums', ch >= 0 ? 'text-green' : 'text-red')}>
                           {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
                         </td>
@@ -411,7 +404,7 @@ export default function MarketsPage() {
                 </div>
                 <MiniChart marketId={m.id} height={72} />
                 <div className="flex items-center justify-between mt-2">
-                  <span className="font-mono text-[13px] font-semibold text-foreground tabular-nums">{t ? formatPrice(t.markPrice) : '-'}</span>
+                  <span className="font-mono text-[13px] font-semibold text-foreground tabular-nums">{t ? formatPrice(t.markPrice, m.priceScale) : '-'}</span>
                   <span className="text-[9.5px] text-dim font-mono">Vol {t ? `$${formatNumber(t.volume24h ?? 0)}` : '-'}</span>
                 </div>
               </button>
@@ -470,7 +463,7 @@ export default function MarketsPage() {
               {/* Hero: mark price + change chip */}
               <div className="flex items-end justify-between mb-4 pb-4 border-b border-border/60">
                 <span className="text-[22px] text-foreground font-mono font-semibold tabular-nums leading-none">
-                  {t ? formatPrice(t.markPrice) : '-'}
+                  {t ? formatPrice(t.markPrice, m.priceScale) : '-'}
                 </span>
                 <span className={cn(
                   'text-[11.5px] font-mono font-semibold px-2 py-1 rounded-md tabular-nums leading-none',

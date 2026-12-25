@@ -4,11 +4,28 @@ let totalLatency = 0;
 const routeHits = {};
 const wsConnections = { current: 0, total: 0 };
 
+const MAX_ROUTES = 500; // paths are the visitor's to choose: the table must not grow with them
+
+/** The route without what identifies someone: addresses, hashes and numbers become placeholders. */
+function routeName(path) {
+  return path
+    .replace(/0x[0-9a-f]{64}(?=\/|$)/gi, ':hash')
+    .replace(/0x[0-9a-f]{40}(?=\/|$)/gi, ':address')
+    .replace(/\/\d+(?=\/|$)/g, '/:id');
+}
+
+/** 401 unless METRICS_KEY is set and the request carries it. */
+function requireMetricsKey(req, res, next) {
+  const key = process.env.METRICS_KEY;
+  if (!key || req.get('X-Metrics-Key') !== key) return res.status(401).json({ error: 'unauthorized' });
+  next();
+}
+
 function metricsMiddleware(req, res, next) {
   const start = Date.now();
   requestCount++;
-  const route = req.path;
-  routeHits[route] = (routeHits[route] || 0) + 1;
+  const route = routeName(req.path);
+  if (route in routeHits || Object.keys(routeHits).length < MAX_ROUTES) routeHits[route] = (routeHits[route] || 0) + 1;
 
   res.on('finish', () => {
     const latency = Date.now() - start;
@@ -59,4 +76,4 @@ function prometheusFormat() {
   ].join('\n');
 }
 
-module.exports = { metricsMiddleware, getMetrics, prometheusFormat, wsConnections };
+module.exports = { requireMetricsKey, routeName, metricsMiddleware, getMetrics, prometheusFormat, wsConnections };

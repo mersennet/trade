@@ -8,7 +8,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { useMarketTick } from '@/hooks/useMarketTick';
 import { useToast } from '@/components/shared/Toast';
 import { api, type ClobProtocol, type NetworkFeeAction } from '@/lib/api';
-import { cn, formatPrice, formatNumber } from '@/lib/utils';
+import { cn, formatPrice, formatNumber, formatSize } from '@/lib/utils';
 import { getReferralCode } from '@/lib/referral';
 import { playSound } from '@/lib/sounds';
 import { useTranslation } from '@/i18n';
@@ -545,7 +545,7 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
         const resting = (o.orders || []).filter((ro) => !beforeIds.has(orderKey(ro)));
         const notify = useStore.getState().addNotification;
         if (filled > 0 && resting.length > 0) {
-          const msg = `Partially filled ${formatNumber(filled, 4)} ${market.base}, remainder resting @ ${price}`;
+          const msg = `Partially filled ${formatSize(filled)} ${market.base}, remainder resting @ ${price}`;
           toast(msg, 'success');
           notify('fill', 'Partial fill', `${market.symbol}: ${msg}`);
           return;
@@ -555,8 +555,8 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
           const requested = requestedSize ? Number(requestedSize) : 0;
           const shortfall = requested > 0 && filled < requested - 1e-9;
           const msg = shortfall
-            ? `Filled ${formatNumber(filled, 4)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} (book depth exhausted)`
-            : `Filled ${formatNumber(filled, 4)} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''}`;
+            ? `Filled ${formatSize(filled)} of ${requestedSize} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''} (book depth exhausted)`
+            : `Filled ${formatSize(filled)} ${market.base}${entry ? ` @ ${formatPrice(Number(entry))}` : ''}`;
           toast(msg, shortfall ? 'warning' : 'success');
           notify('fill', `${isBuy ? 'Bought' : 'Sold'} ${market.base}`, `${market.symbol}: ${msg}`);
           return;
@@ -1358,7 +1358,7 @@ export default function TradeForm({ variant = 'panel', onTicketLock }: {
         <div className="flex items-center gap-1.5 text-[10px] px-2 py-1 bg-surface-2 rounded-md border border-border">
           <span className="text-dim">Pos</span>
           <span className={cn('font-mono font-semibold', Number(currentPosition.size) > 0 ? 'text-green' : 'text-red')}>
-            {Number(currentPosition.size) > 0 ? '+' : '−'}{formatNumber(Math.abs(Number(currentPosition.size)), 4)} {market.base}
+            {Number(currentPosition.size) > 0 ? '+' : '−'}{formatSize(Math.abs(Number(currentPosition.size)))} {market.base}
           </span>
         </div>
       )}

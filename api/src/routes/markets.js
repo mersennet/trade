@@ -7,6 +7,7 @@ const { sendError } = require('../middleware/httpError');
 const { createDayRangeReader } = require('../services/dayRange');
 const { createSwrCache } = require('../services/swrCache');
 
+const { indexPrices } = require('../services/indexPrice');
 const router = Router();
 
 router.get('/', (req, res) => {
@@ -16,6 +17,15 @@ router.get('/', (req, res) => {
 // Every market's ticker in one response (handleTickers, below). Registered
 // before the /:marketId routes so "tickers" is never read as a market id.
 router.get('/tickers', (req, res) => handleTickers(req, res));
+
+// Outside prices of the listed assets by market id (display only; services/indexPrice.js).
+router.get('/index-prices', async (req, res) => {
+  try {
+    res.json({ ...(await indexPrices()), timestamp: Date.now() });
+  } catch (e) {
+    sendError(res, e, 'markets');
+  }
+});
 
 router.get('/:marketId/orderbook', async (req, res) => {
   try {

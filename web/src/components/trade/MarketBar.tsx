@@ -51,12 +51,22 @@ export default function MarketBar() {
   useEffect(() => {
     if (markets.length === 0) return;
     const unsubs: (() => void)[] = [];
+    api.getTickers()
+      .then((r) => { for (const t of r.tickers || []) { updateTicker(t.marketId, t); keepDayRange(t.marketId, t); } })
+      .catch(() => {});
     for (const m of markets) {
-      api.getTicker(m.id).then((t) => { updateTicker(m.id, t); keepDayRange(m.id, t); }).catch(() => {});
       unsubs.push(subscribe(`ticker:${m.id}`, (d) => updateTicker(m.id, d as never)));
     }
     return () => unsubs.forEach((u) => u());
   }, [markets, subscribe, updateTicker, keepDayRange]);
+
+  // The outside market's price, next to our mark (display only).
+  const [index, setIndex] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const load = () => api.getIndexPrices().then((r) => setIndex(r.prices || {}));
+    load().catch(() => {});
+    return startPoll(load, 15_000);
+  }, []);
 
   useEffect(() => {
     const id = market.id;
@@ -122,7 +132,6 @@ export default function MarketBar() {
       high24h: Number(currentTicker.high24h) > 0 ? Number(currentTicker.high24h) : range?.high ?? null,
       low24h: Number(currentTicker.low24h) > 0 ? Number(currentTicker.low24h) : range?.low ?? null,
       markPrice: currentTicker.markPrice,
-      oraclePrice: currentTicker.oracleMarkUsd || 0,
       bestBid: currentTicker.bestBid,
       bestAsk: currentTicker.bestAsk,
       volume24h: currentTicker.volume24h || 0,
@@ -175,7 +184,7 @@ export default function MarketBar() {
               <span className="text-[9px] px-1.5 py-0.5 bg-primary/10 text-primary rounded font-semibold">{market.maxLeverage}x</span>
             </div>
             <span className="font-mono text-sm font-bold text-foreground tabular-nums">
-              {currentTicker ? formatPrice(currentTicker.markPrice) : '-'}
+              {currentTicker ? formatPrice(currentTicker.markPrice, market.priceScale) : '-'}
             </span>
             <span className={cn(
               'text-[10px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded',
@@ -258,7 +267,7 @@ export default function MarketBar() {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-mono text-xs text-foreground tabular-nums">
-                        {t ? formatPrice(t.markPrice) : '-'}
+                        {t ? formatPrice(t.markPrice, m.priceScale) : '-'}
                       </span>
                       <span className={cn('text-[10px] font-mono tabular-nums w-14 text-right', ch >= 0 ? 'text-green' : 'text-red')}>
                         {ch >= 0 ? '+' : ''}{formatNumber(ch, 2)}%
@@ -294,7 +303,7 @@ export default function MarketBar() {
           <>
             <div className="flex items-center gap-2.5 shrink-0">
               <span className="font-mono font-bold tabular-nums text-primary-bright text-[22px] leading-none" title="Mark price">
-                {formatPrice(stats.markPrice)}
+                {formatPrice(stats.markPrice, market.priceScale)}
               </span>
               <span
                 className={cn(
@@ -315,14 +324,14 @@ export default function MarketBar() {
               <Stat
                 drop={5}
                 label="24h high"
-                value={stats.high24h ? formatPrice(stats.high24h) : '-'}
+                value={stats.high24h ? formatPrice(stats.high24h, market.priceScale) : '-'}
                 valueClass={stats.high24h ? undefined : 'text-dim'}
                 title="Highest price traded on this book in the last 24 hours"
               />
               <Stat
                 drop={5}
                 label="24h low"
-                value={stats.low24h ? formatPrice(stats.low24h) : '-'}
+                value={stats.low24h ? formatPrice(stats.low24h, market.priceScale) : '-'}
                 valueClass={stats.low24h ? undefined : 'text-dim'}
                 title="Lowest price traded on this book in the last 24 hours"
               />
@@ -344,15 +353,26 @@ export default function MarketBar() {
               <Stat
                 drop={7}
                 label="Best bid"
-                value={stats.bestBid > 0 ? formatPrice(stats.bestBid) : '-'}
+                value={stats.bestBid > 0 ? formatPrice(stats.bestBid, market.priceScale) : '-'}
                 valueClass={stats.bestBid > 0 ? 'text-green' : 'text-dim'}
               />
               <Stat
                 drop={7}
                 label="Best ask"
-                value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk) : '-'}
+                value={stats.bestAsk > 0 ? formatPrice(stats.bestAsk, market.priceScale) : '-'}
                 valueClass={stats.bestAsk > 0 ? 'text-red' : 'text-dim'}
               />
+              {index[market.id] > 0 && (
+                <Stat
+                  drop={5}
+                  label="Index"
+                  value={formatPrice(index[market.id], market.priceScale)}
+                  title="The price on outside markets (Binance, or Coinbase). For comparison: margin and liquidations use the mark."
+                />
+              )}
+              {tradeMode === 'perps' && (
+                <Stat drop={1} label="Funding" value="None" valueClass="text-dim" title="There is no funding payment between longs and shorts on this testnet." />
+              )}
               {tradeMode === 'perps' && (
                 // No funding mechanism exists on the testnet CLOB, so there is no
                 // funding rate or countdown to show. Leverage is the inverse of
@@ -367,9 +387,6 @@ export default function MarketBar() {
                 />
               )}
               <Stat drop={2} label="24h trades" value={formatNumber(stats.trades24h, 0)} />
-              {stats.oraclePrice > 0 && stats.oraclePrice !== stats.markPrice && (
-                <Stat drop={1} label="Oracle" value={formatPrice(stats.oraclePrice)} valueClass="text-dim" />
-              )}
             </div>
           </>
         )}

@@ -9,6 +9,7 @@ const ENDPOINTS = [
   { method: 'GET', path: '/markets/:id/orderbook', desc: 'Get order book' },
   { method: 'GET', path: '/markets/:id/ticker', desc: 'Get ticker data' },
   { method: 'GET', path: '/markets/tickers', desc: 'Tickers of every market in one response (alias: /tickers)' },
+  { method: 'GET', path: '/markets/index-prices', desc: 'Outside market price of each listed asset, for display only' },
   { method: 'GET', path: '/candles/:id?resolution=1h', desc: 'Get OHLCV candles' },
   { method: 'GET', path: '/trades/:marketId', desc: 'Get recent trades' },
   { method: 'GET', path: '/positions/:address', desc: 'Get open positions' },

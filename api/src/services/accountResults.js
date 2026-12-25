@@ -199,9 +199,10 @@ async function measure(addresses, protocol) {
   await inPool(addresses, CONCURRENCY, async (address) => {
     const started = Date.now();
     try {
-      const { deposited, withdrawn, error } = flows.get(address);
+      const { deposited, withdrawn: requested, error } = flows.get(address);
       if (error) throw error;
-      const { equity } = await account.exchangeEquity(address, { strict: true });
+      const { equity, native, realized } = await account.exchangeEquity(address, { strict: true });
+      const withdrawn = account.paidWithdrawals({ deposited, withdrawn: requested, realized, native });
       const result = account.exchangeResult({ equity, deposited, withdrawn });
       if (![result, equity, deposited, withdrawn].every(Number.isFinite)) throw new Error('not a number');
       rows.push({ address, result: round(result, 6), equity: round(equity, 6), deposited: round(deposited, 6), withdrawn: round(withdrawn, 6) });
@@ -343,6 +344,19 @@ function start() {
 // ---------------------------------------------------------------------------
 
 /**
+ * Deposits and withdrawals as steps between hourly snapshots: [{ time, amount }], MRSN,
+ * positive for money put in. Less than one MRSN is rounding. Pure.
+ */
+function flowsOf(rows) {
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const net = (rows[i].deposited - rows[i - 1].deposited) - (rows[i].withdrawn - rows[i - 1].withdrawn);
+    if (Math.abs(net) >= 1) out.push({ time: iso(rows[i].taken_at), amount: round(net, 2) });
+  }
+  return out.slice(-50);
+}
+
+/**
  * Hourly result snapshots of one wallet for the charts: { address, points, latest }.
  * With `since` (ms): the points from the snapshot taken at or just before it
  * (the baseline the change over the range is measured from, the same rule as
@@ -378,6 +392,7 @@ async function history(address, db = pool, { since = null } = {}) {
     address: addr,
     points: thinHistory(rows.map((r) => ({ time: ms(r.taken_at), result: r.result })))
       .map((p) => ({ time: iso(p.time), result: p.result })),
+    flows: flowsOf(rows),
     latest: last
       ? { time: iso(last.taken_at), result: last.result, equity: last.equity, deposited: last.deposited, withdrawn: last.withdrawn }
       : null,
@@ -404,7 +419,7 @@ async function oldestSnapshotAt(db = pool) {
 }
 
 module.exports = {
-  start, run, history, oldestSnapshotAt, historyWindow,
+  start, run, flowsOf, history, oldestSnapshotAt, historyWindow,
   periodPnl, pnlSince, returnOnDeposits, leaderboardValues, thinHistory,
   measure, store, publish, snapshotPerWallet,
   PERIOD_MS, RANGE_MS, RUN_MS,

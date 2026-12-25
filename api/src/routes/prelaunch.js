@@ -151,7 +151,7 @@ router.post('/settle/:marketId', strictLimiter, async (req, res) => {
     const { marketId } = req.params;
     const { launch_price, admin_key } = req.body;
     if (!launch_price) return res.status(400).json({ error: 'launch_price required' });
-    if (admin_key !== process.env.ADMIN_KEY) {
+    if (!process.env.ADMIN_KEY || admin_key !== process.env.ADMIN_KEY) {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 

@@ -14,6 +14,12 @@ export function formatNumber(n: number, decimals = 2): string {
   return n.toFixed(decimals);
 }
 
+/** An order size: whole units as they are (8, 4,000), a fraction with up to four decimals. */
+export function formatSize(n: number): string {
+  if (n == null || !Number.isFinite(n)) return '-';
+  return n.toLocaleString('en-US', { maximumFractionDigits: 4 });
+}
+
 /**
  * Points are exact whole numbers with separators (5,500 · 182,523), never
  * compacted: tier thresholds are round numbers, and a rounded "6K" next to a
@@ -47,14 +53,18 @@ export function formatUsd(n: number): string {
   return '$' + formatNumber(n);
 }
 
-export function formatPrice(n: number): string {
-  if (n == null || isNaN(n)) return '-';
-  if (n === 0) return '-';
-  if (n >= 100000) return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-  if (n >= 10000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (n >= 100) return n.toFixed(2);
-  if (n >= 1) return n.toFixed(4);
-  return n.toFixed(6);
+/**
+ * A price with the decimals its market trades in: 45,160 on a whole-dollar market,
+ * 56.25, 0.1017. `scale` is the market's priceScale (the steps in one dollar); without
+ * it the usual step for a price of that size is taken. A value between two steps (an
+ * average entry) gets two more decimals.
+ */
+export function formatPrice(n: number, scale?: number): string {
+  if (n == null || isNaN(n) || n === 0) return '-';
+  const step = scale && scale > 0 ? Math.round(Math.log10(scale)) : n >= 1000 ? 0 : n >= 1 ? 2 : 4;
+  const onStep = Math.abs(n * 10 ** step - Math.round(n * 10 ** step)) < 1e-6 * Math.max(1, n);
+  const digits = onStep ? step : Math.min(step + 2, 8);
+  return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 export function formatPct(n: number): string {

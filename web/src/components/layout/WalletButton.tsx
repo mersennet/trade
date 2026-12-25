@@ -5,6 +5,7 @@ import WalletChooser, { type WalletPick } from './WalletChooser';
 import { MERSENNET_TESTNET } from '@/lib/chain';
 import { useStore } from '@/stores/useStore';
 import { useToast } from '@/components/shared/Toast';
+import { readRpc } from '@/lib/readRpc';
 import { api } from '@/lib/api';
 import { shortenAddress, formatNumber } from '@/lib/utils';
 import { useDismissable } from '@/hooks/useDismissable';
@@ -26,12 +27,9 @@ export default function WalletButton() {
   const refreshTokens = useCallback(async () => {
     if (!address || !provider) return;
     try {
-      const { ethers } = await import('ethers');
-      type EthersLike = typeof import('ethers');
-      const e = ethers as EthersLike;
       // Native MRSN balance, read from the Mersennet RPC directly so it is
       // correct regardless of which chain the wallet provider is pointed at.
-      const rpc = new e.JsonRpcProvider(MERSENNET_TESTNET.rpcUrls[0]);
+      const rpc = await readRpc();
       const bal = await rpc.getBalance(address);
       // Keep the store copy fresh too — the header chip and account panel
       // read wallet.balance, which was previously only set once at connect.

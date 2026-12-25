@@ -11,7 +11,7 @@ const STEPS = [
   {
     anchor: '[data-tour="market-bar"]',
     title: 'Pick your market',
-    body: 'Mark, oracle, funding, open interest and long/short sentiment live here. Click any market to switch.',
+    body: 'The price, best bid and ask, the outside index price, open interest and the long/short split live here. Click any market to switch.',
   },
   {
     anchor: '[data-trade-form]',

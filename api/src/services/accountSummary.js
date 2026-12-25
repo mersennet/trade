@@ -73,6 +73,18 @@ function exchangeResult({ equity, deposited, withdrawn }) {
 }
 
 /**
+ * What was really withdrawn. A withdrawal the chain refuses (more than the margin
+ * allows, or any absurd amount) still succeeds as a transaction, with nothing that
+ * tells it from a paid one, so adding up the requests can overstate it without limit
+ * (Dec 2026: one such request put 18 billion billion MRSN on the leaderboard).
+ * The chain's own books set the limit: collateral now = deposited - withdrawn +
+ * realized PnL - fees, so withdrawn is at most deposited + realized - collateral. Pure.
+ */
+function paidWithdrawals({ deposited, withdrawn, realized, native }) {
+  return Math.max(0, Math.min(withdrawn, deposited + realized - native));
+}
+
+/**
  * Deposits and withdrawals of many wallets in one explorer query.
  * Returns Map(address -> { deposited, withdrawn }); a wallet with no rows gets
  * zeros, a wallet with a row that cannot be read gets { error } (never a
@@ -112,16 +124,21 @@ async function exchangeEquity(addr, { strict = false } = {}) {
     if (!mark && strict) throw new Error(`no mark price for market ${m.id}`);
     unrealized += pos.size * ((mark || pos.entryPrice) - pos.entryPrice);
   }
-  return { equity: collateral.native + unrealized, unrealized };
+  // Realized PnL over every market, as the chain keeps it per position.
+  const book = await chain.rpcCall('mersennet_orders_getAccount', [addr]);
+  if (!book || !Array.isArray(book.positions)) throw new Error('the chain did not return the account');
+  const realized = book.positions.reduce((s, p) => s + Number(BigInt(p.realizedPnl ?? 0)), 0);
+  return { equity: collateral.native + unrealized, unrealized, native: collateral.native, realized };
 }
 
 async function exchange(addr, protocol) {
-  const [flows, { equity, unrealized }] = await Promise.all([
+  const [flows, { equity, unrealized, native, realized }] = await Promise.all([
     collateralFlows([addr], settlementHeight(protocol)),
     exchangeEquity(addr),
   ]);
-  const { deposited, withdrawn, error } = flows.get(String(addr).toLowerCase());
+  const { deposited, withdrawn: requested, error } = flows.get(String(addr).toLowerCase());
   if (error) throw error;
+  const withdrawn = paidWithdrawals({ deposited, withdrawn: requested, realized, native });
   return { mrsn: exchangeResult({ equity, deposited, withdrawn }), equity, unrealized, deposited, withdrawn };
 }
 
@@ -221,7 +238,7 @@ async function build(addr) {
   });
   const products = [
     product('exchange', 'Exchange', '/portfolio', ex),
-    product('vault', 'Maker Vault', '/vault', va),
+    product('vault', 'Maker vault', '/vault', va),
     product('staking', 'Staking', '/staking', st),
     product('node', 'Node', '/staking', no),
     product('referrals', 'Referrals', '/referrals', re),
@@ -248,4 +265,4 @@ async function summary(address) {
   return body;
 }
 
-module.exports = { summary, exchange, exchangeEquity, exchangeResult, collateralFlows, sumCollateralFlows, settlementHeight };
+module.exports = { summary, exchange, exchangeEquity, exchangeResult, paidWithdrawals, collateralFlows, sumCollateralFlows, settlementHeight };

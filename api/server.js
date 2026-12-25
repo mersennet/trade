@@ -5,7 +5,7 @@ const http = require('http');
 
 const { apiLimiter } = require('./src/middleware/rateLimit');
 const { apiKeyAuth } = require('./src/middleware/apiKey');
-const { metricsMiddleware, getMetrics, prometheusFormat } = require('./src/middleware/metrics');
+const { metricsMiddleware, getMetrics, prometheusFormat, requireMetricsKey } = require('./src/middleware/metrics');
 const { setupWebSocket } = require('./src/ws');
 
 const marketsRouter = require('./src/routes/markets');
@@ -67,19 +67,12 @@ app.use(metricsMiddleware);
 app.use(apiLimiter);
 app.use(apiKeyAuth);
 
-app.get('/metrics', (req, res) => {
-  const authKey = req.headers['x-metrics-key'];
-  if (process.env.METRICS_KEY && authKey !== process.env.METRICS_KEY) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
+// Operational metrics: the key is required, and without a configured key nobody gets in.
+app.get('/metrics', requireMetricsKey, (_req, res) => {
   res.set('Content-Type', 'text/plain');
   res.send(prometheusFormat());
 });
-app.get('/api/v1/metrics', (req, res) => {
-  const authKey = req.headers['x-metrics-key'];
-  if (process.env.METRICS_KEY && authKey !== process.env.METRICS_KEY) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
+app.get('/api/v1/metrics', requireMetricsKey, (_req, res) => {
   res.json(getMetrics());
 });
 

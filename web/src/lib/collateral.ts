@@ -14,7 +14,8 @@
  * deposit of "10" always moves 10 MRSN and survives the switch as 10 MRSN.
  */
 
-import { MERSENNET_ORDERS_PRECOMPILE, getDefaultChain } from './chain';
+import { MERSENNET_ORDERS_PRECOMPILE } from './chain';
+import { readRpc } from './readRpc';
 import { api } from './api';
 
 export interface VaultTxResult {
@@ -145,7 +146,7 @@ async function readProvider() {
   const { ethers } = await import('ethers');
   type EthersLike = typeof import('ethers');
   const e = ethers as EthersLike;
-  return { e, rpc: new e.JsonRpcProvider(getDefaultChain().rpcUrls[0]) };
+  return { e, rpc: await readRpc() };
 }
 
 /**
@@ -153,13 +154,16 @@ async function readProvider() {
  * enriched with symbol/decimals from the token contracts. Registration is a
  * chain-level allowlist, so the result is cached for the session.
  */
-let _assetsCache: CollateralAsset[] | null = null;
-export async function getCollateralAssets(): Promise<CollateralAsset[]> {
-  if (_assetsCache) return _assetsCache;
+let _assetsCache: Promise<CollateralAsset[]> | null = null;
+export function getCollateralAssets(): Promise<CollateralAsset[]> {
+  if (!_assetsCache) _assetsCache = loadCollateralAssets().catch((e) => { _assetsCache = null; throw e; });
+  return _assetsCache;
+}
+async function loadCollateralAssets(): Promise<CollateralAsset[]> {
   const { e, rpc } = await readProvider();
   const raw = (await rpc.send('mersennet_orders_getCollateralAssets', [])) as
     { token: string; weightBps: number }[];
-  const assets = await Promise.all(
+  return Promise.all(
     (raw || []).map(async (a) => {
       const c = new e.Contract(a.token, ERC20_ABI, rpc);
       const [symbol, decimals] = await Promise.all([
@@ -169,8 +173,6 @@ export async function getCollateralAssets(): Promise<CollateralAsset[]> {
       return { token: a.token, symbol, decimals: Number(decimals), weightBps: Number(a.weightBps) };
     }),
   );
-  _assetsCache = assets;
-  return assets;
 }
 
 /** Wallet ERC-20 balance in human units. */

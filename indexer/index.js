@@ -760,13 +760,21 @@ const POINTS_PER_USD = 1; // 1 point per $1 of notional volume, credited to the 
 const POINTS_DAILY_CAP_USD = Number(process.env.POINTS_DAILY_CAP_USD || 100_000);
 const POINTS_ZERO_MARKETS = (process.env.POINTS_ZERO_MARKETS ?? '5')
   .split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-/** Trades that earn points: a zero-rated market counts once it is relisted at
+// Anyone can create a market on the chain and set its price by trading with oneself.
+// From this block only the markets we list earn points, count in the weekly sprint and
+// on the volume board (announced in the docs on 17 Dec 2026; earlier trades keep theirs).
+const LISTED_MARKET_IDS = (process.env.LISTED_MARKET_IDS || '1,2,3,4,5')
+  .split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+const LISTED_ONLY_FROM = Number(process.env.POINTS_LISTED_ONLY_FROM ?? 5254200);
+if (!Number.isSafeInteger(LISTED_ONLY_FROM) || LISTED_ONLY_FROM < 0) throw new Error('POINTS_LISTED_ONLY_FROM must be a block number');
+/** Trades that earn points: one in a listed market (see above); a zero-rated market counts once it is relisted at
  *  a real price, and a relisted market only from its relist block
  *  (market_relists, written by syncPriceScales). `zeroParam` is the query's
  *  POINTS_ZERO_MARKETS placeholder. */
 function countedTradeSql(zeroParam) {
   return `NOT EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id AND trades.block_number < r.height)
-     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))${season1Freeze.tradeFilterSql(SEASON1_FREEZE_HEIGHT)}`;
+     AND (trades.market_id <> ALL(${zeroParam}::int[]) OR EXISTS (SELECT 1 FROM market_relists r WHERE r.market_id = trades.market_id))
+     AND (trades.market_id = ANY(ARRAY[${LISTED_MARKET_IDS.join(',')}]) OR trades.block_number < ${LISTED_ONLY_FROM})${season1Freeze.tradeFilterSql(SEASON1_FREEZE_HEIGHT)}`;
 }
 // The Season 1 freeze (season1Freeze.js): from the block the reset notice
 // names, nothing earns Season 1 points. 0 = no freeze planned.

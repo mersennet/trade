@@ -504,7 +504,7 @@ body::after { display: none; }
 /* numbers keep the mono face, aligned in columns */
 .font-mono, .tabular-nums, input, table td { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 /* a 12 px floor */
-.text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 12px; line-height: 1.35; }
+.text-\[8px\], .text-\[8\.5px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11\.5px\] { font-size: 12px; line-height: 1.35; }
 .text-\[11px\] { font-size: 12.5px; line-height: 1.4; }
 .text-\[12px\], .text-xs { font-size: 13px; line-height: 1.45; }
 /* words are words: no spaced capitals */
