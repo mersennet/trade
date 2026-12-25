@@ -3,10 +3,14 @@ import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Three-step, skippable first-visit tour of the trade terminal. Anchored to
- * real regions of the page (market bar, order form, book/positions) via
- * data-tour attributes. Persisted; never shows again once finished.
+ * Three-step tour of the trade terminal, for whoever asks for it ("Show me
+ * around" in the checklist): nothing opens by itself over the market.
+ * Anchored to real regions of the page (market bar, order form,
+ * book/positions) via data-tour attributes.
  */
+const START = 'mersennet-trade:tour';
+export const startTour = () => window.dispatchEvent(new Event(START));
+
 const STEPS = [
   {
     anchor: '[data-tour="market-bar"]',
@@ -31,14 +35,9 @@ export default function OnboardingTour() {
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   useEffect(() => {
-    try {
-      if (localStorage.getItem('mersennet-trade_tour_done') === '1') return;
-      if (localStorage.getItem('mersennet-trade_welcome_acknowledged_v1')) {
-        // Show after the legal gate has been acknowledged, on the trade page.
-        const t = setTimeout(() => setVisible(true), 1200);
-        return () => clearTimeout(t);
-      }
-    } catch { /* ignore */ }
+    const show = () => { setStep(0); setVisible(true); };
+    window.addEventListener(START, show);
+    return () => window.removeEventListener(START, show);
   }, []);
 
   useEffect(() => {
@@ -49,24 +48,24 @@ export default function OnboardingTour() {
     };
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setVisible(false); };
+    document.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('resize', measure); document.removeEventListener('keydown', onKey); };
   }, [visible, step]);
 
   if (!visible) return null;
 
-  const finish = () => {
-    try { localStorage.setItem('mersennet-trade_tour_done', '1'); } catch { /* ignore */ }
-    setVisible(false);
-  };
+  const finish = () => setVisible(false);
 
   const s = STEPS[step];
 
   return (
-    <div className="fixed inset-0 z-[90]">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={finish} />
+    <div className="fixed inset-0 z-[90] overflow-hidden">
+      <div className={cn('absolute inset-0', !rect && 'bg-black/60')} onClick={finish} />
       {rect && (
         <div
-          className="absolute border-2 border-primary/60 rounded-xl pointer-events-none transition-all duration-300"
+          // The shadow dims everything but the part the step is about.
+          className="absolute border-2 border-primary/60 rounded-xl pointer-events-none transition-all duration-300 shadow-[0_0_0_200vmax_rgba(0,0,0,0.6)]"
           style={{ top: rect.top - 6, left: rect.left - 6, width: rect.width + 12, height: rect.height + 12 }}
         />
       )}
@@ -89,7 +88,7 @@ export default function OnboardingTour() {
         </div>
         <p className="text-[11.5px] text-dim leading-relaxed mb-3">{s.body}</p>
         <div className="flex items-center justify-between">
-          <button onClick={finish} className="text-[11px] text-dim hover:text-foreground transition-colors">Skip tour</button>
+          <button onClick={finish} className="text-[11px] text-dim hover:text-foreground transition-colors">Close</button>
           <button
             onClick={() => (step === STEPS.length - 1 ? finish() : setStep(step + 1))}
             className="px-3.5 py-1.5 bg-primary text-black rounded-md text-[11.5px] font-semibold hover:brightness-110 transition-all"
