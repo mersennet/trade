@@ -214,7 +214,14 @@ async function pollOnce(bot) {
       ? '/status: your delegations now\n/daily · /weekly · /monthly: how often the report comes (weekly by default)\n/noreport: no reports, alerts only\n/stop: unlink'
       : '/status: current state of your linked addresses\n/stop: unlink';
     try {
-      if (await noteTeamChat(pool, bot, { chatId, username, cmd, arg })) continue;
+      // Noted in a try of its own: a note that fails must not keep /stop from unlinking. A team
+      // /start whose note failed is still only for the team's program (not a link code).
+      let forTeamOnly;
+      try { forTeamOnly = await noteTeamChat(pool, bot, { chatId, username, cmd, arg }); } catch (e) {
+        console.error('[alerts] team chat note:', e.message);
+        forTeamOnly = cmd === '/start';
+      }
+      if (forTeamOnly) continue;
       if (cmd === '/start' && arg) {
         const c = await pool.query(
           `SELECT address, kind FROM alert_link_codes WHERE code = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '15 minutes'`, [arg]);

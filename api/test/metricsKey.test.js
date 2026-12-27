@@ -22,6 +22,23 @@ test('metrics need the key, and without a configured key nobody gets in', async 
   delete process.env.METRICS_KEY;
 });
 
+test('the key is compared in constant time, over digests of equal length', async () => {
+  const crypto = require('crypto');
+  const real = crypto.timingSafeEqual;
+  const seen = [];
+  crypto.timingSafeEqual = (a, b) => { seen.push([a.length, b.length]); return real(a, b); };
+  try {
+    process.env.METRICS_KEY = 'k1';
+    assert.equal(await status({ 'X-Metrics-Key': 'k1-but-longer' }), 401);
+    assert.equal(await status({ 'X-Metrics-Key': 'k' }), 401);
+    assert.equal(await status({ 'X-Metrics-Key': 'k1' }), 200);
+    assert.deepEqual(seen, [[32, 32], [32, 32], [32, 32]]);
+  } finally {
+    crypto.timingSafeEqual = real;
+    delete process.env.METRICS_KEY;
+  }
+});
+
 test('route names carry no address, hash or id, and the table stays bounded', () => {
   const a = '0x' + 'Ab'.repeat(20);
   assert.equal(routeName(`/api/v1/positions/${a}`), '/api/v1/positions/:address');
