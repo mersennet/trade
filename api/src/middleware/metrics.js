@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 let requestCount = 0;
 let errorCount = 0;
 let totalLatency = 0;
@@ -14,10 +16,20 @@ function routeName(path) {
     .replace(/\/\d+(?=\/|$)/g, '/:id');
 }
 
+/**
+ * Whether `given` is the key, in a time that does not depend on how much of it matches:
+ * both are hashed first, so the comparison is always of two 32-byte digests.
+ */
+function sameKey(given, key) {
+  const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
+  return crypto.timingSafeEqual(digest(given), digest(key));
+}
+
 /** 401 unless METRICS_KEY is set and the request carries it. */
 function requireMetricsKey(req, res, next) {
   const key = process.env.METRICS_KEY;
-  if (!key || req.get('X-Metrics-Key') !== key) return res.status(401).json({ error: 'unauthorized' });
+  const given = req.get('X-Metrics-Key');
+  if (!key || typeof given !== 'string' || !sameKey(given, key)) return res.status(401).json({ error: 'unauthorized' });
   next();
 }
 
